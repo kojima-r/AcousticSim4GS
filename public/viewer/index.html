@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AcousticSim4GS — Ray Viewer</title>
+  <meta name="description" content="Surface-aligned Gaussian acoustic ray viewer">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark"></span><div>
+        <strong>AcousticSim<span>4GS</span></strong>
+        <small>Surface-aligned Gaussian ray viewer</small>
+      </div></div>
+      <div class="top-actions">
+        <a class="report-link" href="density-report.html">密度・透過率</a>
+        <a class="report-link" href="ablation-report.html">アブレーション</a>
+        <a class="report-link" href="acoustix-comparison.html">AcoustiX比較</a>
+        <a class="report-link" href="cluster-report.html">クラスタリング</a>
+        <a class="report-link" href="receiver-report.html">受音伝達関数</a>
+        <a class="report-link" href="music-report.html">MUSIC定位</a>
+        <a class="report-link" href="mesh-comparison.html">メッシュ再構成</a>
+        <div class="status"><i></i><span id="statusText">scene ready</span></div>
+      </div>
+    </header>
+    <section class="viewport-wrap">
+      <canvas id="viewport" aria-label="3D acoustic scene"></canvas>
+      <div class="view-label"><span>3D SCENE</span><b>Perspective</b></div>
+      <div class="hint">ドラッグ: 回転 · Shift+ドラッグ: 移動 · ホイール: ズーム</div>
+      <div class="axis"><span class="axis-x">X</span><span class="axis-y">Y</span><span class="axis-z">Z</span></div>
+      <div class="legend">
+        <span><i class="source-dot"></i>Source</span><span><i class="receiver-dot"></i>Receiver</span>
+        <span><i class="direct-line"></i>Direct</span><span><i class="reflect-line"></i>Reflection</span><span><i class="diffuse-line"></i>Diffuse</span>
+      </div>
+    </section>
+    <aside class="panel">
+      <section class="scene-switcher">
+        <p class="eyebrow">BENCHMARK SCENE</p>
+        <select id="sceneSelect" aria-label="ベンチマークシーン"></select>
+        <p id="sceneDescription" class="scene-description">—</p>
+      </section>
+      <section class="summary"><p class="eyebrow">SIMULATION OVERVIEW</p><div class="summary-row">
+        <div><strong id="gaussianCount">—</strong><span>GAUSSIANS</span></div>
+        <div><strong id="pathCount">—</strong><span>PATHS</span></div>
+        <div><strong id="maxToa">—</strong><span>MAX TOA</span></div>
+      </div></section>
+      <section class="controls">
+        <div class="section-title"><h2>Scene layers</h2><button id="resetView">Reset view</button></div>
+        <label class="toggle"><input id="showGaussians" type="checkbox" checked><span></span>Gaussian surfaces</label>
+        <label class="select-row">Gaussian rendering
+          <select id="gaussianMode">
+            <option value="points">Point sprites（現行）</option>
+            <option value="detailed">Detailed Gaussian ellipses</option>
+          </select></label>
+        <label class="toggle"><input id="showNormals" type="checkbox"><span></span>Surface normals</label>
+        <label class="toggle"><input id="showRays" type="checkbox" checked><span></span>Acoustic paths</label>
+        <label class="toggle"><input id="animatePulse" type="checkbox" checked><span></span>Propagation pulse</label>
+        <label class="range-row">Point density <input id="density" type="range" min="5" max="100" value="70"><output id="densityValue">70%</output></label>
+      </section>
+      <section class="benchmark-section">
+        <div class="section-title"><h2>Benchmark</h2><span id="benchmarkConditions">—</span></div>
+        <div class="benchmark-grid">
+          <div><span>THROUGHPUT</span><strong id="benchmarkThroughput">—</strong><small>rays/s</small></div>
+          <div><span>SOFT HIT</span><strong id="benchmarkSoftHit">—</strong><small>ms</small></div>
+          <div><span>RIR UPDATE</span><strong id="benchmarkRir">—</strong><small>ms</small></div>
+          <div><span>HIT RATE</span><strong id="benchmarkHitRate">—</strong><small>%</small></div>
+          <div><span>GEOMETRY</span><strong id="benchmarkMemory">—</strong><small>MB</small></div>
+          <div><span>LOAD / BUILD</span><strong id="benchmarkLoad">—</strong><small>ms</small></div>
+        </div>
+      </section>
+      <section class="paths-section">
+        <div class="section-title"><h2>Acoustic paths</h2><span id="pathBadge">0 visible</span></div>
+        <div id="pathList" class="path-list"></div>
+      </section>
+      <section class="inspector">
+        <p class="eyebrow">SELECTED PATH</p>
+        <div class="inspector-head"><div><strong id="selectedName">Direct sound</strong><span id="selectedCluster">No reflection</span></div><b id="selectedToa">— ms</b></div>
+        <dl><div><dt>Distance</dt><dd id="selectedLength">— m</dd></div><div><dt>Arrival direction</dt><dd id="selectedDirection">—</dd></div></dl>
+        <div class="spectrum-title"><span>Band gain</span><small>relative amplitude</small></div>
+        <div id="spectrum" class="spectrum"></div>
+      </section>
+    </aside>
+  </main>
+  <script src="scene-data.js"></script>
+  <script src="benchmark-app.js"></script>
+</body>
+</html>

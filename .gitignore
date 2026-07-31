@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/sample.spz
+node_modules/
+.next/
+dist/

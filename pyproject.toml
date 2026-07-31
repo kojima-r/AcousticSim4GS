@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "acousticsim4gs"
+version = "0.1.0"
+description = "PyTorch Surface-Aligned Gaussian Soft Hit acoustic simulator"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.0"]
+
+[project.scripts]
+acousticsim-benchmark = "acousticsim.benchmark:main"
+
+[tool.setuptools.packages.find]
+include = ["acousticsim*"]
