@@ -15,7 +15,10 @@ from .acoustics import acoustic_metrics
 from .data import GaussianSurface, SimulationConfig
 from .density_benchmark import _target_directions
 from .geometry import GaussianIndex, soft_hit
-from .scenes import combined_shoebox_gaussians, shoebox_gaussians, sphere_gaussians
+from .scenes import (
+    combined_shoebox_gaussians, cylinder_room_gaussians, shoebox_gaussians,
+    sphere_gaussians,
+)
 from .simulator import AcousticSimulator
 from .spz import load_spz
 
@@ -30,6 +33,10 @@ SCENES = (
     (
         "combined-rectangles", "2) 長方形の組み合わせ", combined_shoebox_gaussians,
         (1.5, 2., 1.5), (1.2, 1.5, 1.4), (4.8, 5.8, 1.2),
+    ),
+    (
+        "cylinder-room", "2b) 円柱付きL字室", cylinder_room_gaussians,
+        (1.5, 2.8, 1.5), (1.2, 1.5, 1.4), (5.4, 5.2, 1.2),
     ),
     (
         "sphere", "3) 球面", sphere_gaussians,
@@ -186,8 +193,9 @@ def _cluster_axis(device, seed, spacing):
             azimuth_clusters=azimuth, elevation_clusters=elevation,
         )
         clusters = int(torch.unique(surface.cluster).numel())
-        source = torch.tensor(SCENES[2][4], device=device)
-        receiver = torch.tensor(SCENES[2][5], device=device)
+        sphere_entry = next(entry for entry in SCENES if entry[0] == "sphere")
+        source = torch.tensor(sphere_entry[4], device=device)
+        receiver = torch.tensor(sphere_entry[5], device=device)
         sample = {
             "clusters": clusters,
             "azimuthClusters": azimuth,

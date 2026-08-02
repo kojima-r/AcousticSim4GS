@@ -97,6 +97,13 @@ ROOMS = (
         "receiver": (4.8, 5.8, 1.2),
     },
     {
+        "id": "cylinder-room",
+        "label": "2b) 円柱付きL字室",
+        "description": "L字室に床から天井までの円柱3本を立てた室",
+        "source": (1.2, 1.5, 1.4),
+        "receiver": (5.4, 5.2, 1.2),
+    },
+    {
         "id": "sphere",
         "label": "3) 球面",
         "description": "半径2 mの球面室",
@@ -210,9 +217,39 @@ def sphere_mesh(radius=2., center=(3., 3., 3.), rings=48, segments=96):
     return np.array(vertices), np.array(faces, dtype=np.int64)
 
 
+# Keep in sync with acousticsim.scenes.CYLINDER_LAYOUT (this script runs in
+# the torch-free acoustix environment and cannot import the package).
+CYLINDERS = ((2.4, 1.2, .40), (4.2, 1.5, .35), (3.8, 5.9, .35))
+
+
+def cylinder_room_mesh(cylinders=CYLINDERS, height=3., segments=64):
+    """L-room mesh plus lateral tube meshes for the pillars."""
+    vertices, faces = l_room_mesh(height)
+    vertex_list, face_list = [vertices], [faces]
+    offset = len(vertices)
+    for cx, cy, radius in cylinders:
+        angles = 2 * math.pi * np.arange(segments) / segments
+        ring = np.column_stack([
+            cx + radius * np.cos(angles), cy + radius * np.sin(angles),
+        ])
+        bottom = np.column_stack([ring, np.zeros(segments)])
+        top = np.column_stack([ring, np.full(segments, height)])
+        vertex_list.append(np.vstack([bottom, top]))
+        tube = []
+        for i in range(segments):
+            j = (i + 1) % segments
+            a, b = offset + i, offset + j
+            c, d = offset + segments + j, offset + segments + i
+            tube += [(a, b, c), (a, c, d)]
+        face_list.append(np.array(tube, dtype=np.int64))
+        offset += 2 * segments
+    return np.vstack(vertex_list), np.vstack(face_list)
+
+
 MESH_BUILDERS = {
     "rectangle": lambda: box_mesh(BOX_DIMENSIONS),
     "combined-rectangles": l_room_mesh,
+    "cylinder-room": cylinder_room_mesh,
     "sphere": sphere_mesh,
 }
 
@@ -331,7 +368,14 @@ def compute_room_paths(xml_path: Path, source, rx_positions, settings) -> list[d
 
 def synthesize_ir(distances, amplitudes, settings, rng) -> np.ndarray:
     """AcoustiX IR synthesis (simu_utils.ir_simulation) with mode switches."""
-    from simu_utils import ir_kernel
+    try:
+        from simu_utils import ir_kernel
+    except ImportError:
+        # AcoustiX repository unavailable: reproduce simu_utils.ir_kernel
+        # (sinc mode) locally; only Sionna itself is required for tracing.
+        def ir_kernel(x, frequency=100, decay=3, kernal_type="sinc"):
+            argument = frequency * np.pi * x
+            return np.where(x == 0, 1., np.sin(argument) / (decay * argument))
 
     fs = settings["sampleRate"]
     speed = settings["speedOfSound"]
@@ -460,7 +504,8 @@ def tof_sweep(room: dict, xml_path: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--acoustix-dir", required=True)
+    parser.add_argument("--acoustix-dir", default=None,
+                        help="AcoustiX repo (optional; only for simu_utils.ir_kernel)")
     parser.add_argument("--scene-dir", default=None,
                         help="where to write ply/xml (default <acoustix-dir>/scene/gs-rooms)")
     parser.add_argument("--num-samples", type=int, default=200_000,
@@ -470,16 +515,18 @@ def main() -> None:
     parser.add_argument("--output", default="results/acoustix-room-results.json")
     args = parser.parse_args()
 
-    acoustix_dir = Path(args.acoustix_dir).resolve()
+    acoustix_dir = Path(args.acoustix_dir).resolve() if args.acoustix_dir else None
     scene_dir = (
         Path(args.scene_dir) if args.scene_dir
-        else acoustix_dir / "scene" / "gs-rooms"
+        else (acoustix_dir / "scene" / "gs-rooms" if acoustix_dir
+              else Path("results") / "acoustix-scenes")
     )
     xml_paths = generate_scenes(scene_dir)
     if args.geometry_only:
         return
 
-    sys.path.insert(0, str(acoustix_dir))
+    if acoustix_dir is not None:
+        sys.path.insert(0, str(acoustix_dir))
     matched_settings = {**MATCHED_SETTINGS, "numSamples": args.num_samples}
     rng = np.random.default_rng(args.seed)
     rooms = []

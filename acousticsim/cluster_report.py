@@ -10,7 +10,10 @@ from pathlib import Path
 import torch
 
 from .data import GaussianSurface
-from .scenes import combined_shoebox_gaussians, shoebox_gaussians, sphere_gaussians
+from .scenes import (
+    combined_shoebox_gaussians, cylinder_room_gaussians, shoebox_gaussians,
+    sphere_gaussians,
+)
 from .spz import load_spz
 
 
@@ -73,6 +76,12 @@ def build_report(
             "combined-rectangles", "2) 長方形の組み合わせ",
             "2つの直方体を3 m幅の開口で接続したL字室。クラスタ＝各直方体の平面（開口部は除去）。",
             combined_shoebox_gaussians(spacing=spacing, device=device, seed=seed),
+            display_max_points,
+        ),
+        scene_payload(
+            "cylinder-room", "2b) 円柱付きL字室",
+            "L字室に床から天井までの円柱3本を立てた室。クラスタ＝壁面8＋円柱ごとの角度6セクタ×3本（曲面の平面近似単位）。",
+            cylinder_room_gaussians(spacing=spacing, device=device, seed=seed),
             display_max_points,
         ),
         scene_payload(

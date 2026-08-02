@@ -20,6 +20,9 @@ PyTorchで実装した初期版です。CPU/CUDAで同じAPIを利用できま�
 初期版では高次Monte Carlo反射、FDN、HRTFデコード、厳密な階層BVHは未実装です。
 `GaussianIndex` はGPUテンソル化AABB broad phaseであり、将来のCUDA BVHと交換可能です。
 
+新しい部屋シーンの追加手順は [`README_add_scene.md`](README_add_scene.md) に
+まとめています（実例: 円柱付きL字室 `cylinder_room_gaussians`）。
+
 ## ディレクトリ構成
 
 - `acousticsim/` — シミュレーションパッケージ、`tools/` — AcoustiX連携・HARK TF読込

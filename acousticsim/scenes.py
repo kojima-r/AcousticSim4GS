@@ -151,3 +151,66 @@ def sphere_gaussians(
         centers, basis, variances, normals,
         torch.full((count,), .95, device=device, dtype=dtype), material, cluster,
     )
+
+
+# Pillar layout for the cylinder room: (x, y, radius). Positions keep the
+# pillar surfaces clear of the walls and of the direct line between the
+# scene's source (1.2, 1.5, 1.4) and receiver (5.4, 5.2, 1.2) by more than
+# the 3-sigma splat support, so the direct path stays unoccluded.
+CYLINDER_LAYOUT = ((2.4, 1.2, .40), (4.2, 1.5, .35), (3.8, 5.9, .35))
+
+
+def cylinder_room_gaussians(
+    spacing=0.35, bands=6, device="cpu", dtype=torch.float32,
+    gap_probability=0.0, seed=0, gaussian_sigma: float | None = None,
+    cylinders=CYLINDER_LAYOUT, angular_clusters=6, height=3.0,
+) -> GaussianSurface:
+    """L-room (`combined_shoebox_gaussians`) with floor-to-ceiling pillars.
+
+    Each cylinder's lateral surface is sampled on a ring x height grid with
+    outward normals (the air side) and split into ``angular_clusters``
+    azimuthal sectors, so the image-source stage approximates the curved
+    pillar with `angular_clusters` tangent planes per cylinder.
+    """
+    room = combined_shoebox_gaussians(
+        spacing, bands, device, dtype, gap_probability, seed, gaussian_sigma,
+    )
+    if angular_clusters <= 0:
+        raise ValueError("angular_clusters must be positive")
+    sigma = spacing * .58 if gaussian_sigma is None else gaussian_sigma
+    base_cluster = int(room.cluster.max()) + 1
+    parts = [room]
+    for index, (cx, cy, radius) in enumerate(cylinders):
+        if radius <= 0:
+            raise ValueError("cylinder radius must be positive")
+        ring_count = max(angular_clusters, math.ceil(2 * math.pi * radius / spacing))
+        theta = (torch.arange(ring_count, device=device, dtype=dtype) + .5) \
+            * (2 * math.pi / ring_count)
+        heights = torch.arange(spacing / 2, height, spacing, device=device, dtype=dtype)
+        angle_grid, z_grid = torch.meshgrid(theta, heights, indexing="ij")
+        angle, z = angle_grid.flatten(), z_grid.flatten()
+        normals = torch.stack((torch.cos(angle), torch.sin(angle), torch.zeros_like(angle)), -1)
+        centers = torch.stack((
+            cx + radius * torch.cos(angle), cy + radius * torch.sin(angle), z,
+        ), -1)
+        tangent = torch.stack((-torch.sin(angle), torch.cos(angle), torch.zeros_like(angle)), -1)
+        vertical = torch.zeros_like(normals)
+        vertical[:, 2] = 1
+        basis = torch.stack((tangent, vertical), -1)
+        count = centers.shape[0]
+        if gap_probability > 0:
+            generator = torch.Generator(device=device).manual_seed(seed + 101 + index)
+            keep = torch.rand(count, generator=generator, device=device) >= gap_probability
+            centers, basis, normals, angle = centers[keep], basis[keep], normals[keep], angle[keep]
+            count = centers.shape[0]
+        sector = torch.floor(angle / (2 * math.pi / angular_clusters)).long()
+        sector = sector.clamp_max(angular_clusters - 1)
+        cluster = base_cluster + index * angular_clusters + sector
+        material = torch.tensor([.18, .72, .09, .01], device=device, dtype=dtype)
+        parts.append(GaussianSurface(
+            centers, basis,
+            torch.full((count, 2), sigma**2, device=device, dtype=dtype),
+            normals, torch.full((count,), .95, device=device, dtype=dtype),
+            material.expand(count, bands, 4).clone(), cluster,
+        ))
+    return _concatenate_surfaces(parts)

@@ -20,14 +20,14 @@ class MeshComparisonTests(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_export_writes_manifest_and_plys(self):
-        self.assertEqual(len(self.manifest["scenes"]), 3)
+        self.assertEqual(len(self.manifest["scenes"]), 4)
         for scene in self.manifest["scenes"]:
             self.assertTrue(Path(scene["ply"]).exists())
             self.assertIsNotNone(scene["geometryError"])
             self.assertLess(scene["geometryError"]["rmsM"], .2)
             self.assertGreater(scene["meshStats"]["faces"], 100)
         saved = json.loads((self.mesh_dir / "manifest.json").read_text())
-        self.assertEqual(len(saved["scenes"]), 3)
+        self.assertEqual(len(saved["scenes"]), 4)
 
     def test_report_with_synthetic_acoustix_results(self):
         # Fabricate a minimal AcoustiX mesh-run payload so the report path

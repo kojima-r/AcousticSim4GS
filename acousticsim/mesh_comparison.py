@@ -31,10 +31,13 @@ from .acoustix_comparison import (
 )
 from .data import SimulationConfig
 from .meshing import (
-    box_sdf, decimate_mesh, l_room_sdf, mesh_stats, mesh_surface_error,
-    read_ply, reconstruct_mesh, sphere_sdf, write_ply,
+    box_sdf, cylinder_room_sdf, decimate_mesh, l_room_sdf, mesh_stats,
+    mesh_surface_error, read_ply, reconstruct_mesh, sphere_sdf, write_ply,
 )
-from .scenes import combined_shoebox_gaussians, shoebox_gaussians, sphere_gaussians
+from .scenes import (
+    combined_shoebox_gaussians, cylinder_room_gaussians, shoebox_gaussians,
+    sphere_gaussians,
+)
 from .simulator import AcousticSimulator
 from .spz import load_spz
 
@@ -53,6 +56,12 @@ PROCEDURAL_SCENES = (
         "description": "2つの直方体を3 m幅の開口で接続したL字室",
         "builder": combined_shoebox_gaussians, "sdf": l_room_sdf,
         "source": (1.2, 1.5, 1.4), "receiver": (4.8, 5.8, 1.2),
+    },
+    {
+        "id": "cylinder-room", "label": "2b) 円柱付きL字室",
+        "description": "L字室に床から天井までの円柱3本を立てた室",
+        "builder": cylinder_room_gaussians, "sdf": cylinder_room_sdf,
+        "source": (1.2, 1.5, 1.4), "receiver": (5.4, 5.2, 1.2),
     },
     {
         "id": "sphere", "label": "3) 球面",

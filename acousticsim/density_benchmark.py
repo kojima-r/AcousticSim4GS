@@ -14,6 +14,7 @@ from .data import SimulationConfig
 from .geometry import GaussianIndex, soft_hit
 from .scenes import (
     combined_shoebox_gaussians,
+    cylinder_room_gaussians,
     shoebox_gaussians,
     sphere_gaussians,
 )
@@ -27,6 +28,10 @@ SCENES = (
     (
         "combined-rectangles", "2) 長方形の組み合わせ",
         combined_shoebox_gaussians, (1.5, 2., 1.5),
+    ),
+    (
+        "cylinder-room", "2b) 円柱付きL字室",
+        cylinder_room_gaussians, (1.5, 2.8, 1.5),
     ),
     (
         "sphere", "3) 球面", sphere_gaussians, (3., 3., 3.),

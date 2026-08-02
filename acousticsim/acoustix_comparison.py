@@ -28,7 +28,10 @@ import torch
 
 from .acoustics import acoustic_metrics
 from .data import SimulationConfig
-from .scenes import combined_shoebox_gaussians, shoebox_gaussians, sphere_gaussians
+from .scenes import (
+    combined_shoebox_gaussians, cylinder_room_gaussians, shoebox_gaussians,
+    sphere_gaussians,
+)
 from .simulator import MAX_REFLECTION_ORDER, AcousticSimulator
 
 BANDS = (125., 250., 500., 1000., 2000., 4000.)
@@ -42,6 +45,7 @@ TOA_MATCH_TOLERANCE_MS = 1.
 ROOM_BUILDERS = {
     "rectangle": shoebox_gaussians,
     "combined-rectangles": combined_shoebox_gaussians,
+    "cylinder-room": cylinder_room_gaussians,
     "sphere": sphere_gaussians,
 }
 
@@ -54,6 +58,9 @@ ROOM_BUILDERS = {
 HIFI_SETTINGS = {
     "rectangle": {"max_order": 10},
     "combined-rectangles": {"max_order": 10},
+    # 26 clusters (8 walls + 3 pillars x 6 sectors): enumeration cost caps
+    # the image-source order lower than the box rooms.
+    "cylinder-room": {"max_order": 5},
     "sphere": {
         "max_order": 4,
         "builder": {"azimuth_clusters": 16, "elevation_clusters": 6},

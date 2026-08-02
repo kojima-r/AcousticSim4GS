@@ -13,7 +13,10 @@ import torch
 from .acoustics import acoustic_metrics
 from .data import GaussianSurface, SimulationConfig
 from .geometry import GaussianIndex, soft_hit
-from .scenes import combined_shoebox_gaussians, shoebox_gaussians, sphere_gaussians
+from .scenes import (
+    combined_shoebox_gaussians, cylinder_room_gaussians, shoebox_gaussians,
+    sphere_gaussians,
+)
 from .simulator import AcousticSimulator
 from .spz import SpzCloud, load_spz
 from .viewer import viewer_payload, write_viewer_data
@@ -225,6 +228,17 @@ def run_comparison_benchmark(
         1000 * (time.perf_counter() - start), None,
     ))
 
+
+    start = time.perf_counter()
+    cylinder = cylinder_room_gaussians(spacing=.30, device=device, seed=seed)
+    scenarios.append((
+        "cylinder-room", "2b) 円柱付きL字室",
+        "L字室に床から天井までの円柱3本（半径0.35–0.40 m、各6セクタ）を立てた室",
+        cylinder,
+        torch.tensor([1.2, 1.5, 1.4], device=device),
+        torch.tensor([5.4, 5.2, 1.2], device=device),
+        1000 * (time.perf_counter() - start), None,
+    ))
 
     start = time.perf_counter()
     sphere = sphere_gaussians(spacing=.30, device=device, seed=seed)

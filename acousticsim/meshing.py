@@ -238,6 +238,36 @@ def l_room_sdf(height: float = 3.) -> callable:
     return sdf
 
 
+def cylinder_room_sdf(cylinders=None, height: float = 3.) -> callable:
+    """|distance| to the union surface of the L-room walls and its pillars.
+
+    Air = inside the L-room and outside every cylinder; the surface is the
+    zero level of ``min(L_signed, min_i(|p - c_i|_xy - r_i))``.
+    """
+    if cylinders is None:
+        from .scenes import CYLINDER_LAYOUT
+        cylinders = CYLINDER_LAYOUT
+    l_signed_abs = l_room_sdf(height)
+    boxes = (((0., 0., 0.), (6., 4., height)), ((3., 4., 0.), (6., 7., height)))
+
+    def signed(points, low, high):
+        low = torch.tensor(low, dtype=points.dtype)
+        high = torch.tensor(high, dtype=points.dtype)
+        return torch.minimum(points - low[None], high[None] - points).amin(-1)
+
+    def sdf(points: Tensor) -> Tensor:
+        room = torch.maximum(
+            signed(points, *boxes[0]), signed(points, *boxes[1]),
+        )
+        combined = room
+        for cx, cy, radius in cylinders:
+            axis = torch.tensor([cx, cy], dtype=points.dtype)
+            lateral = (points[..., :2] - axis[None]).norm(dim=-1) - radius
+            combined = torch.minimum(combined, lateral)
+        return combined.abs()
+    return sdf
+
+
 def sphere_sdf(radius: float = 2., center=(3., 3., 3.)) -> callable:
     def sdf(points: Tensor) -> Tensor:
         offset = points - torch.tensor(center, dtype=points.dtype)[None]
