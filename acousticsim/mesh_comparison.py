@@ -59,7 +59,7 @@ PROCEDURAL_SCENES = (
     },
     {
         "id": "cylinder-room", "label": "2b) 円柱付きL字室",
-        "description": "L字室に床から天井までの円柱3本を立てた室",
+        "description": "L字室に床から天井までの円柱17本（半径0.20 m、千鳥配置）を立てた室",
         "builder": cylinder_room_gaussians, "sdf": cylinder_room_sdf,
         "source": (1.2, 1.5, 1.4), "receiver": (5.4, 5.2, 1.2),
     },

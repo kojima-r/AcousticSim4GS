@@ -233,7 +233,7 @@ def run_comparison_benchmark(
     cylinder = cylinder_room_gaussians(spacing=.30, device=device, seed=seed)
     scenarios.append((
         "cylinder-room", "2b) 円柱付きL字室",
-        "L字室に床から天井までの円柱3本（半径0.35–0.40 m、各6セクタ）を立てた室",
+        "L字室に床から天井までの円柱17本（半径0.20 m・千鳥配置、各6セクタ）を立てた室",
         cylinder,
         torch.tensor([1.2, 1.5, 1.4], device=device),
         torch.tensor([5.4, 5.2, 1.2], device=device),

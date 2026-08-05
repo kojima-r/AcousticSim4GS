@@ -153,11 +153,18 @@ def sphere_gaussians(
     )
 
 
-# Pillar layout for the cylinder room: (x, y, radius). Positions keep the
-# pillar surfaces clear of the walls and of the direct line between the
-# scene's source (1.2, 1.5, 1.4) and receiver (5.4, 5.2, 1.2) by more than
-# the 3-sigma splat support, so the direct path stays unoccluded.
-CYLINDER_LAYOUT = ((2.4, 1.2, .40), (4.2, 1.5, .35), (3.8, 5.9, .35))
+# Pillar layout for the cylinder room: (x, y, radius). A staggered "pillar
+# forest" (17 columns, radius 0.20 m) generated on a 0.78 m grid; positions
+# keep the pillar surfaces clear of the walls and of the direct line between
+# the scene's source (1.2, 1.5, 1.4) and receiver (5.4, 5.2, 1.2) by more
+# than the 3-sigma splat support, so the direct path stays unoccluded.
+CYLINDER_LAYOUT = (
+    (2.36, 0.80, .20), (3.14, 0.80, .20), (3.92, 0.80, .20), (4.70, 0.80, .20),
+    (2.75, 1.58, .20), (3.53, 1.58, .20), (4.31, 1.58, .20), (5.09, 1.58, .20),
+    (0.80, 2.36, .20), (3.92, 2.36, .20), (4.70, 2.36, .20),
+    (1.19, 3.14, .20), (4.31, 3.14, .20), (5.09, 3.14, .20),
+    (3.92, 5.48, .20), (4.31, 6.26, .20), (5.09, 6.26, .20),
+)
 
 
 def cylinder_room_gaussians(

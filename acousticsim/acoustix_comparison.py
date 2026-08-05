@@ -58,9 +58,10 @@ ROOM_BUILDERS = {
 HIFI_SETTINGS = {
     "rectangle": {"max_order": 10},
     "combined-rectangles": {"max_order": 10},
-    # 26 clusters (8 walls + 3 pillars x 6 sectors): enumeration cost caps
-    # the image-source order lower than the box rooms.
-    "cylinder-room": {"max_order": 5},
+    # 110 clusters (8 walls + 17 pillars x 6 sectors): enumeration cost
+    # (110*109^(order-1)) caps the image-source order well below the box
+    # rooms; order 4 already enumerates ~142M candidate sequences.
+    "cylinder-room": {"max_order": 4},
     "sphere": {
         "max_order": 4,
         "builder": {"azimuth_clusters": 16, "elevation_clusters": 6},

@@ -19,9 +19,9 @@ class CylinderRoomSceneTests(unittest.TestCase):
         cls.surface = cylinder_room_gaussians(spacing=.30, seed=7)
 
     def test_cluster_layout(self):
-        # 8 L-room wall clusters + 3 pillars x 6 azimuthal sectors.
-        self.assertEqual(int(torch.unique(self.surface.cluster).numel()), 26)
-        self.assertEqual(len(CYLINDER_LAYOUT), 3)
+        # 8 L-room wall clusters + 17 pillars x 6 azimuthal sectors.
+        self.assertEqual(int(torch.unique(self.surface.cluster).numel()), 110)
+        self.assertEqual(len(CYLINDER_LAYOUT), 17)
 
     def test_pillar_normals_point_outward(self):
         for cx, cy, radius in CYLINDER_LAYOUT:
@@ -50,8 +50,8 @@ class CylinderRoomSceneTests(unittest.TestCase):
             [0., 2., 1.5],           # wall
         ])
         torch.testing.assert_close(sdf(points), torch.zeros(3), atol=1e-6, rtol=0)
-        # Room centre is far from every surface.
-        self.assertGreater(float(sdf(torch.tensor([[1.5, 2.8, 1.5]]))[0]), .5)
+        # A point in the open aisle stays clear of every wall and pillar.
+        self.assertGreater(float(sdf(torch.tensor([[2.0, 3.3, 1.5]]))[0]), .5)
 
     def test_mesh_reconstruction(self):
         vertices, faces = reconstruct_mesh(self.surface, voxel=.1)

@@ -99,7 +99,7 @@ ROOMS = (
     {
         "id": "cylinder-room",
         "label": "2b) 円柱付きL字室",
-        "description": "L字室に床から天井までの円柱3本を立てた室",
+        "description": "L字室に床から天井までの円柱17本（半径0.20 m、千鳥配置）を立てた室",
         "source": (1.2, 1.5, 1.4),
         "receiver": (5.4, 5.2, 1.2),
     },
@@ -219,7 +219,13 @@ def sphere_mesh(radius=2., center=(3., 3., 3.), rings=48, segments=96):
 
 # Keep in sync with acousticsim.scenes.CYLINDER_LAYOUT (this script runs in
 # the torch-free acoustix environment and cannot import the package).
-CYLINDERS = ((2.4, 1.2, .40), (4.2, 1.5, .35), (3.8, 5.9, .35))
+CYLINDERS = (
+    (2.36, 0.80, .20), (3.14, 0.80, .20), (3.92, 0.80, .20), (4.70, 0.80, .20),
+    (2.75, 1.58, .20), (3.53, 1.58, .20), (4.31, 1.58, .20), (5.09, 1.58, .20),
+    (0.80, 2.36, .20), (3.92, 2.36, .20), (4.70, 2.36, .20),
+    (1.19, 3.14, .20), (4.31, 3.14, .20), (5.09, 3.14, .20),
+    (3.92, 5.48, .20), (4.31, 6.26, .20), (5.09, 6.26, .20),
+)
 
 
 def cylinder_room_mesh(cylinders=CYLINDERS, height=3., segments=64):

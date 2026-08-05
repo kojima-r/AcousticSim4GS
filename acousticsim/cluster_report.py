@@ -80,7 +80,7 @@ def build_report(
         ),
         scene_payload(
             "cylinder-room", "2b) 円柱付きL字室",
-            "L字室に床から天井までの円柱3本を立てた室。クラスタ＝壁面8＋円柱ごとの角度6セクタ×3本（曲面の平面近似単位）。",
+            "L字室に床から天井までの円柱17本（半径0.20 m、千鳥配置）を立てた室。クラスタ＝壁面8＋円柱ごとの角度6セクタ×17本（曲面の平面近似単位）。",
             cylinder_room_gaussians(spacing=spacing, device=device, seed=seed),
             display_max_points,
         ),
