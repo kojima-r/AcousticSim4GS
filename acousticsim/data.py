@@ -25,6 +25,11 @@ class SimulationConfig:
     boundary_mode: str = "scan-faithful"
     seed_count: int = 4
     eps: float = 1e-8
+    # Occlusion tests ignore blockers closer to a surface endpoint than this
+    # many local splat sigmas: on convex bodies (thin pillars, spheres) the
+    # neighbouring splats' tangent-plane support otherwise self-occludes
+    # every connection leaving the surface. 0 disables the clip.
+    self_occlusion_clip_sigma: float = 3.0
     # Stochastic diffuse scattering rays (traced in addition to image sources).
     diffuse_enabled: bool = False
     diffuse_rays: int = 2048
@@ -155,6 +160,9 @@ class SoftHit:
     roughness: Tensor
     cluster: Tensor
     weights: Tensor
+    # Seed-splat scale sqrt(mean variance) [R]; sizes the local support for
+    # self-intersection clipping in occlusion tests.
+    local_sigma: Optional[Tensor] = None
 
 
 @dataclass

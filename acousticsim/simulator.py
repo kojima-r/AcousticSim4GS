@@ -89,7 +89,8 @@ class AcousticSimulator:
             normals = torch.where((normals * ref).sum(-1, keepdim=True) < 0, -normals, normals)
             normal = torch.nn.functional.normalize((w[:, None] * normals).sum(0), dim=0)
             material = torch.einsum("n,nbk->bk", w, self.surface.material[ids])
-            planes.append((cluster, center, normal, material))
+            sigma = (w * torch.sqrt(self.surface.variances[ids].mean(-1))).sum()
+            planes.append((cluster, center, normal, material, float(sigma)))
         return planes
 
     def _surface_support(self, cluster: Tensor, hit: Tensor) -> Tensor:
@@ -99,7 +100,18 @@ class AcousticSimulator:
         mahal = (uv.square() / self.surface.variances[ids]).sum(-1)
         return torch.exp(-.5 * mahal) * self.surface.confidence[ids]
 
-    def _segment_is_clear(self, start: Tensor, end: Tensor) -> bool:
+    def _segment_is_clear(
+        self, start: Tensor, end: Tensor,
+        start_clip: tuple[Tensor, float] | None = None,
+        end_clip: tuple[Tensor, float] | None = None,
+    ) -> bool:
+        """Occlusion test for one segment.
+
+        ``start_clip`` / ``end_clip`` are optional ``(surface normal, local
+        sigma)`` pairs for endpoints that lie on a surface; candidates near
+        such an endpoint and at most half a sigma above its tangent plane
+        are the endpoint's own splat support, not occluders.
+        """
         delta = end - start
         length = delta.norm()
         margin = 1e-3
@@ -110,9 +122,20 @@ class AcousticSimulator:
         limit = float(length) - 2 * margin
         origins = origin[None]
         directions = direction[None]
+        regions = []
+        for anchor, clip in ((start, start_clip), (end, end_clip)):
+            if clip is None:
+                continue
+            normal, sigma = clip
+            regions.append((
+                anchor[None], normal[None],
+                start.new_tensor([self.config.self_occlusion_clip_sigma * sigma]),
+                start.new_tensor([.5 * sigma]),
+            ))
         candidates = self.index.ray_candidates(origins, directions, limit)
         hit = soft_hit(
             self.surface, origins, directions, self.config, candidates,
+            clip_regions=regions or None,
         )
         return not (bool(hit.valid[0]) and float(hit.distance[0]) < limit)
 
@@ -149,7 +172,7 @@ class AcousticSimulator:
     def _reflection_path(self, sequence, source: Tensor, receiver: Tensor):
         images = []
         image = source
-        for _, point, normal, _ in sequence:
+        for _, point, normal, _, _ in sequence:
             image = image - 2 * (image - point).dot(normal) * normal
             images.append(image)
 
@@ -157,7 +180,7 @@ class AcousticSimulator:
         reverse_hits, reverse_supports = [], []
         support_threshold = math.exp(-.5 * self.config.support_sigma**2)
         for index in range(len(sequence) - 1, -1, -1):
-            cluster, point, normal, _ = sequence[index]
+            cluster, point, normal, _, _ = sequence[index]
             ray = images[index] - current
             denom = ray.dot(normal)
             if abs(float(denom)) < self.config.eps:
@@ -183,11 +206,22 @@ class AcousticSimulator:
             return None
         arrival = segments[0] / segments[0].norm().clamp_min(self.config.eps)
         if self.config.boundary_mode == "scan-faithful":
-            for start, end in zip(path_vertices[:-1], path_vertices[1:]):
-                if not self._segment_is_clear(start, end):
+            # Vertex order is receiver, hits (receiver side first), source;
+            # clip each surface endpoint's own splat support so convex bodies
+            # (pillars, spheres) do not occlude their own reflections.
+            vertex_clips = [None] + [
+                (sequence[index][2], sequence[index][4])
+                for index in range(len(sequence) - 1, -1, -1)
+            ] + [None]
+            for index, (start, end) in enumerate(
+                zip(path_vertices[:-1], path_vertices[1:])
+            ):
+                if not self._segment_is_clear(
+                    start, end, vertex_clips[index], vertex_clips[index + 1],
+                ):
                     return None
         reflection = torch.ones_like(self.bands)
-        for _, _, _, material in sequence:
+        for _, _, _, material, _ in sequence:
             amplitude = material[:, 1].clamp_min(0).sqrt()
             if self.config.reflection_model == "signed":
                 amplitude = -amplitude
@@ -207,28 +241,49 @@ class AcousticSimulator:
         """Rays per batch so [rays, gaussians] soft-hit tensors stay bounded."""
         return max(1, (1 << 22) // max(self.surface.centers.shape[0], 1))
 
-    def _chunked_soft_hits(self, origins: Tensor, directions: Tensor):
-        """soft_hit over ray chunks; returns the fields diffuse tracing needs."""
+    def _chunked_soft_hits(
+        self, origins: Tensor, directions: Tensor,
+        self_clip: tuple[Tensor, Tensor] | None = None,
+    ):
+        """soft_hit over ray chunks; returns the fields diffuse tracing needs.
+
+        ``self_clip = (normals [R,3], local_sigma [R])`` marks each ray's own
+        launch-surface splat support (anchored at the ray origin) as a
+        self-intersection region to skip.
+        """
         chunk = self._diffuse_ray_chunk()
-        fields: tuple[list, ...] = ([], [], [], [], [], [])
+        clip_sigma = self.config.self_occlusion_clip_sigma
+        fields: tuple[list, ...] = ([], [], [], [], [], [], [])
         for start in range(0, origins.shape[0], chunk):
             o, d = origins[start:start + chunk], directions[start:start + chunk]
             mask = self.index.ray_candidates(o, d)
-            hit = soft_hit(self.surface, o, d, self.config, mask)
+            regions = None
+            if self_clip is not None:
+                normals = self_clip[0][start:start + chunk]
+                sigma = self_clip[1][start:start + chunk]
+                regions = [(o, normals, clip_sigma * sigma, .5 * sigma)]
+            hit = soft_hit(self.surface, o, d, self.config, mask, clip_regions=regions)
             values = (
                 hit.valid, hit.distance, hit.position, hit.normal,
-                hit.material, hit.cluster,
+                hit.material, hit.cluster, hit.local_sigma,
             )
             for store, value in zip(fields, values):
                 store.append(value)
         return tuple(torch.cat(store) for store in fields)
 
-    def _chunked_occlusion(self, starts: Tensor, ends: Tensor, clusters: Tensor) -> Tensor:
+    def _chunked_occlusion(
+        self, starts: Tensor, ends: Tensor, clusters: Tensor,
+        self_clip: tuple[Tensor, Tensor] | None = None,
+    ) -> Tensor:
         chunk = self._diffuse_ray_chunk()
         blocked = [
             segment_occluded(
                 self.index, starts[start:start + chunk], ends[start:start + chunk],
                 self.config, ignore_cluster=clusters[start:start + chunk],
+                self_clip=None if self_clip is None else (
+                    self_clip[0][start:start + chunk],
+                    self_clip[1][start:start + chunk],
+                ),
             )
             for start in range(0, starts.shape[0], chunk)
         ]
@@ -264,10 +319,11 @@ class AcousticSimulator:
         traveled = torch.zeros(count, device=device, dtype=dtype)
         vertex_history = torch.zeros(count, 0, 3, device=device, dtype=dtype)
         cluster_history = torch.zeros(count, 0, device=device, dtype=torch.long)
+        self_clip = None  # (normal, local sigma) of each ray's launch surface
         contributions = []
         for bounce in range(1, cfg.diffuse_max_bounces + 1):
-            alive, distance, position, normal, material, clusters = (
-                self._chunked_soft_hits(origins, directions)
+            alive, distance, position, normal, material, clusters, local_sigma = (
+                self._chunked_soft_hits(origins, directions, self_clip=self_clip)
             )
             if not bool(alive.any()):
                 break
@@ -277,6 +333,7 @@ class AcousticSimulator:
             cluster_history = cluster_history[alive]
             position, normal = position[alive], normal[alive]
             material, clusters = material[alive], clusters[alive]
+            local_sigma = local_sigma[alive]
             traveled = traveled + distance[alive]
             energy = energy * torch.exp(-2 * cfg.air_absorption * distance[alive])[:, None]
             vertex_history = torch.cat((vertex_history, position[:, None]), 1)
@@ -291,7 +348,8 @@ class AcousticSimulator:
             visible = (cos_recv > 0) & (recv_energy.amax(-1) > cfg.diffuse_energy_floor)
             if cfg.boundary_mode == "scan-faithful" and bool(visible.any()):
                 blocked = self._chunked_occlusion(
-                    position + 1e-3 * normal, receiver.expand_as(position), clusters,
+                    position + 1e-3 * normal, receiver.expand_as(position),
+                    clusters, self_clip=(normal, local_sigma),
                 )
                 visible &= ~blocked
             if bool(visible.any()):
@@ -317,6 +375,7 @@ class AcousticSimulator:
             position, normal, material = position[keep], normal[keep], material[keep]
             vertex_history = vertex_history[keep]
             cluster_history = cluster_history[keep]
+            self_clip = (normal, local_sigma[keep])
             reflected = material[:, :, 1:3].mean(1)
             diffuse_share = reflected[:, 1] / reflected.sum(-1).clamp_min(cfg.eps)
             pick = torch.rand(position.shape[0], generator=generator)

@@ -171,6 +171,7 @@ def cylinder_room_gaussians(
     spacing=0.35, bands=6, device="cpu", dtype=torch.float32,
     gap_probability=0.0, seed=0, gaussian_sigma: float | None = None,
     cylinders=CYLINDER_LAYOUT, angular_clusters=6, height=3.0,
+    pillar_spacing: float | None = None, pillar_sigma: float | None = None,
 ) -> GaussianSurface:
     """L-room (`combined_shoebox_gaussians`) with floor-to-ceiling pillars.
 
@@ -178,22 +179,31 @@ def cylinder_room_gaussians(
     outward normals (the air side) and split into ``angular_clusters``
     azimuthal sectors, so the image-source stage approximates the curved
     pillar with `angular_clusters` tangent planes per cylinder.
+
+    Pillar splats must resolve the curvature: with wall-sized splats the
+    tangent-plane support (3 sigma) extends far beyond a thin cylinder and
+    the pillar occludes its own receiver/source connections. Unless
+    overridden, each pillar therefore samples at ``min(spacing, radius / 2)``
+    with ``sigma = min(wall sigma, radius / 3.5)`` so the 3-sigma support
+    stays below the cylinder radius.
     """
     room = combined_shoebox_gaussians(
         spacing, bands, device, dtype, gap_probability, seed, gaussian_sigma,
     )
     if angular_clusters <= 0:
         raise ValueError("angular_clusters must be positive")
-    sigma = spacing * .58 if gaussian_sigma is None else gaussian_sigma
+    wall_sigma = spacing * .58 if gaussian_sigma is None else gaussian_sigma
     base_cluster = int(room.cluster.max()) + 1
     parts = [room]
     for index, (cx, cy, radius) in enumerate(cylinders):
         if radius <= 0:
             raise ValueError("cylinder radius must be positive")
-        ring_count = max(angular_clusters, math.ceil(2 * math.pi * radius / spacing))
+        step = min(spacing, radius / 2) if pillar_spacing is None else pillar_spacing
+        sigma = min(wall_sigma, radius / 3.5) if pillar_sigma is None else pillar_sigma
+        ring_count = max(angular_clusters, math.ceil(2 * math.pi * radius / step))
         theta = (torch.arange(ring_count, device=device, dtype=dtype) + .5) \
             * (2 * math.pi / ring_count)
-        heights = torch.arange(spacing / 2, height, spacing, device=device, dtype=dtype)
+        heights = torch.arange(step / 2, height, step, device=device, dtype=dtype)
         angle_grid, z_grid = torch.meshgrid(theta, heights, indexing="ij")
         angle, z = angle_grid.flatten(), z_grid.flatten()
         normals = torch.stack((torch.cos(angle), torch.sin(angle), torch.zeros_like(angle)), -1)

@@ -54,28 +54,36 @@ class MusicReportTests(unittest.TestCase):
         cls.bundle = build_report(
             source_count=3, diffuse_rays=64, noise_seconds=.25,
             grid_degrees=5., rir_seconds=.15, example_index=0,
-            tamago_zip=TAMAGO_ZIP,
+            tamago_zip=TAMAGO_ZIP, scene_ids=["rectangle"],
         )
 
     def test_structure_and_determinism_inputs(self):
         self.assertEqual(
-            [arr["id"] for arr in self.bundle["arrays"]],
+            [scene["id"] for scene in self.bundle["scenes"]], ["rectangle"],
+        )
+        scene = self.bundle["scenes"][0]
+        self.assertEqual(
+            [arr["id"] for arr in scene["arrays"]],
             ["circular", "tamago-nearest", "tamago-sh"],
         )
         self.assertTrue(self.bundle["config"]["diffuse"]["enabled"])
-        for stats in self.bundle["scene"]["pathStats"]:
+        for stats in scene["pathStats"]:
             self.assertGreater(stats["diffusePaths"], 0)
-        for arr in self.bundle["arrays"]:
+        for arr in scene["arrays"]:
             for signal in ("impulse", "noise"):
                 self.assertEqual(len(arr["results"][signal]), 3)
                 for row in arr["results"][signal]:
                     self.assertTrue(abs(row["errorDeg"]) <= 180)
             self.assertEqual(len(arr["example"]["gridDeg"]), 72)
 
+    def test_scene_selection_validates(self):
+        with self.assertRaises(ValueError):
+            build_report(scene_ids=["nonexistent"], tamago_zip=TAMAGO_ZIP)
+
     def test_matched_steering_localizes_accurately(self):
         # With matched steering and a dominant direct path, the error should
         # stay within a few grid steps even with diffuse reverberation.
-        circular = self.bundle["arrays"][0]
+        circular = self.bundle["scenes"][0]["arrays"][0]
         for signal in ("impulse", "noise"):
             self.assertLessEqual(circular["summary"][signal]["meanAbsDeg"], 10.)
 
@@ -85,7 +93,7 @@ class MusicReportTests(unittest.TestCase):
                 self.bundle, Path(tmp) / "m.json", Path(tmp) / "m.html",
             )
             saved = json.loads(json_path.read_text())
-            self.assertEqual(len(saved["arrays"]), 3)
+            self.assertEqual(len(saved["scenes"][0]["arrays"]), 3)
             html = html_path.read_text()
             self.assertNotIn("__DATA__", html)
             self.assertIn("MUSIC音源定位", html)

@@ -54,8 +54,20 @@ def soft_hit(
     directions: Tensor,
     config: SimulationConfig | None = None,
     candidate_mask: Tensor | None = None,
+    min_t: Tensor | None = None,
+    clip_regions: list[tuple[Tensor, Tensor, Tensor, Tensor]] | None = None,
 ) -> SoftHit:
-    """Integrate local Gaussian plane intersections for a batch of rays."""
+    """Integrate local Gaussian plane intersections for a batch of rays.
+
+    ``min_t`` optionally raises the per-ray acceptance distance above the
+    default 1e-4. ``clip_regions`` lists per-ray self-intersection regions
+    ``(anchor [R,3], normal [R,3], radius [R], height [R])``: candidates
+    within ``radius`` of the anchor AND at most ``height`` above the anchor's
+    tangent plane are the anchor surface's own splat support (a convex body
+    curving away, or a gently curved neighbourhood) and are skipped. Sharp
+    concave features (e.g. a perpendicular wall at a corner) rise above the
+    tangent plane and keep blocking.
+    """
     cfg = config or SimulationConfig()
     directions = torch.nn.functional.normalize(directions, dim=-1)
     r, n = origins.shape[0], surface.centers.shape[0]
@@ -65,9 +77,18 @@ def soft_hit(
     x = origins[:, None] + t[..., None] * directions[:, None]
     uv = torch.einsum("ndk,rnd->rnk", surface.basis, x - surface.centers[None])
     mahal = (uv.square() / surface.variances[None]).sum(-1)
-    valid = (t > 1e-4) & (denom.abs() >= 1e-6) & (mahal < cfg.support_sigma**2)
+    accept_t = torch.full((r,), 1e-4, device=t.device, dtype=t.dtype)
+    if min_t is not None:
+        accept_t = torch.maximum(accept_t, min_t.to(device=t.device, dtype=t.dtype))
+    valid = (t > accept_t[:, None]) & (denom.abs() >= 1e-6) & (mahal < cfg.support_sigma**2)
     if candidate_mask is not None:
         valid &= candidate_mask
+    if clip_regions:
+        for anchor, clip_normal, radius, height in clip_regions:
+            offset = x - anchor[:, None]
+            near = offset.norm(dim=-1) < radius[:, None]
+            low = (offset * clip_normal[:, None]).sum(-1) < height[:, None]
+            valid &= ~(near & low)
 
     masked_t = torch.where(valid, t, torch.full_like(t, torch.inf))
     seed_t, seed = masked_t.min(-1)
@@ -107,17 +128,36 @@ def soft_hit(
     geom_roughness = torch.sqrt((vn + 0.1 * vt / local_size.square().clamp_min(cfg.eps)).clamp_min(0))
     roughness = 0.8 * torch.einsum("rn,n->r", weights, surface.roughness) + 0.2 * geom_roughness
     final_valid = any_hit & (confidence >= cfg.min_hit_confidence)
-    return SoftHit(final_valid, distance, position, normal, material, confidence, roughness, seed_cluster, weights)
+    return SoftHit(
+        final_valid, distance, position, normal, material, confidence,
+        roughness, seed_cluster, weights, local_size,
+    )
 
 
 def segment_occluded(
-    index: GaussianIndex, starts: Tensor, ends: Tensor, config: SimulationConfig, ignore_cluster: Tensor | None = None
+    index: GaussianIndex, starts: Tensor, ends: Tensor, config: SimulationConfig,
+    ignore_cluster: Tensor | None = None,
+    self_clip: tuple[Tensor, Tensor] | None = None,
 ) -> Tensor:
+    """[R] mask of segments blocked by a soft hit strictly between endpoints.
+
+    ``self_clip = (start_normals [R,3], local_sigma [R])`` marks candidates
+    within ``self_occlusion_clip_sigma * local_sigma`` of the start AND at
+    most half a ``local_sigma`` above its tangent plane as the starting
+    surface's own splat support (self-intersections), not occluders.
+    """
     delta = ends - starts
     length = delta.norm(dim=-1)
     direction = delta / length[:, None].clamp_min(config.eps)
     mask = index.ray_candidates(starts, direction, float(length.max()))
-    hit = soft_hit(index.surface, starts, direction, config, mask)
+    regions = None
+    if self_clip is not None:
+        normals, local_sigma = self_clip
+        regions = [(
+            starts, normals,
+            config.self_occlusion_clip_sigma * local_sigma, .5 * local_sigma,
+        )]
+    hit = soft_hit(index.surface, starts, direction, config, mask, clip_regions=regions)
     blocked = hit.valid & (hit.distance < length - 1e-3)
     if ignore_cluster is not None:
         blocked &= hit.cluster != ignore_cluster

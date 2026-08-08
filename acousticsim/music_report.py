@@ -1,10 +1,11 @@
 """MUSIC source-localization evaluation on simulated array recordings.
 
-Simulates multi-channel recordings in the rectangular room with stochastic
-diffuse scattering enabled, for impulse and white-noise source signals, then
+Simulates multi-channel recordings in every procedural room (rectangular,
+L-shaped, pillar-forest cylinder room, sphere) with stochastic diffuse
+scattering enabled, for impulse and white-noise source signals, then
 localizes the source with broadband (SEVD) MUSIC using the same receiver
 transfer function as steering vectors and reports the localization error
-over a ring of source azimuths.
+over a ring of source azimuths per scene.
 """
 
 from __future__ import annotations
@@ -20,11 +21,46 @@ import torch
 from .acoustics import receiver_rir
 from .data import SimulationConfig
 from .receivers import make_receiver
-from .scenes import shoebox_gaussians
+from .scenes import (
+    combined_shoebox_gaussians, cylinder_room_gaussians, shoebox_gaussians,
+    sphere_gaussians,
+)
 from .simulator import AcousticSimulator
 
 BANDS = (125., 250., 500., 1000., 2000., 4000.)
-RECEIVER_POS = (3.0, 2.5, 1.5)
+
+# (id, label, description, builder, receiver position, ring radius).
+# Receivers keep the full source ring inside the room; the cylinder-room
+# receiver was placed to maximize the ring's clearance from the pillars
+# (min. 0.21 m), so several ring azimuths are partially pillar-shadowed —
+# the intended occlusion stress for localization. The sphere receiver sits
+# off-centre: at the exact centre every wall reflection refocuses onto the
+# array simultaneously (degenerate focal point), which is a pathological
+# coherent-interference condition rather than a representative room.
+SCENES = (
+    (
+        "rectangle", "1) 長方形室 6 × 5 × 3 m",
+        "単一直方体室。直接音が常に卓越する基準条件。",
+        shoebox_gaussians, (3.0, 2.5, 1.5), 1.5,
+    ),
+    (
+        "combined-rectangles", "2) L字室",
+        "2直方体を3 m幅の開口で接続したL字室。音源リングは下翼に収まる。",
+        combined_shoebox_gaussians, (3.0, 2.0, 1.5), 1.5,
+    ),
+    (
+        "cylinder-room", "2b) 円柱付きL字室",
+        "L字室に円柱17本（半径0.20 m、千鳥配置）。一部の音源方位は柱越しになり、"
+        "遮蔽・柱間拡散を含む定位条件。",
+        cylinder_room_gaussians, (1.75, 2.30, 1.5), 1.5,
+    ),
+    (
+        "sphere", "3) 球面室",
+        "半径2 mの球面室。受音点は焦点縮退（中心では全壁面反射が同時刻に集中する）を"
+        "避けてオフセンターに配置。曲面反射が卓越する残響条件。",
+        sphere_gaussians, (3.4, 2.7, 3.2), 1.2,
+    ),
+)
 
 
 def _array_specs(tamago_zip: str | Path):
@@ -107,7 +143,7 @@ def build_report(
     diffuse_rays: int = 1024,
     rir_seconds: float = .25,
     source_count: int = 12,
-    source_distance: float = 1.5,
+    source_distance: float | None = None,
     source_offset_degrees: float = 7.5,
     noise_seconds: float = 1.0,
     nfft: int = 512,
@@ -116,34 +152,16 @@ def build_report(
     grid_degrees: float = 1.0,
     tamago_zip: str | Path = Path("tools") / "tamago_rectf.zip",
     example_index: int = 2,
+    scene_ids: list[str] | None = None,
 ) -> dict:
     config = SimulationConfig(
         rir_seconds=rir_seconds, diffuse_enabled=True,
         diffuse_rays=diffuse_rays, diffuse_max_bounces=4,
     )
     fs = config.sample_rate
-    surface = shoebox_gaussians(spacing=spacing, device=device, seed=seed)
     bands = torch.tensor(BANDS, device=device)
-    simulator = AcousticSimulator(surface, bands, config)
-    receiver_pos = torch.tensor(RECEIVER_POS, device=device)
 
-    # Ring of source positions around the receiver at ear height. The offset
-    # keeps the true azimuths off both the tamago measurement grid (5°) and
-    # the MUSIC search grid, so steering interpolation quality matters.
-    true_azimuths = [
-        (source_offset_degrees + 360. * i / source_count) % 360.
-        for i in range(source_count)
-    ]
-    sources = [
-        torch.tensor([
-            RECEIVER_POS[0] + source_distance * math.cos(math.radians(az)),
-            RECEIVER_POS[1] + source_distance * math.sin(math.radians(az)),
-            RECEIVER_POS[2],
-        ], device=device)
-        for az in true_azimuths
-    ]
-
-    # STFT-bin steering grid shared by all arrays.
+    # STFT-bin steering grid and transfer functions shared by all scenes.
     bin_freqs = torch.arange(nfft // 2 + 1) * fs / nfft
     band = torch.where((bin_freqs >= band_hz[0]) & (bin_freqs <= band_hz[1]))[0]
     grid = torch.arange(0., 360., grid_degrees)
@@ -151,75 +169,131 @@ def build_report(
         torch.cos(torch.deg2rad(grid)), torch.sin(torch.deg2rad(grid)),
         torch.zeros_like(grid),
     ), -1)
-
-    # Path sets depend only on the source position; simulate once and share
-    # across all arrays.
-    position_paths = [
-        simulator.paths(source, receiver_pos, max_order=max_order)
-        for source in sources
+    array_specs = [
+        (aid, label, description, factory())
+        for aid, label, description, factory in _array_specs(tamago_zip)
     ]
-    path_stats = [
-        {
-            "azimuthDeg": az, "paths": len(paths),
-            "diffusePaths": int(paths.diffuse_mask().sum()),
-        }
-        for az, paths in zip(true_azimuths, position_paths)
-    ]
+    steerings = {
+        aid: transfer.response(grid_dirs, bin_freqs).permute(1, 0, 2)  # [Θ,C,F]
+        for aid, _, _, transfer in array_specs
+    }
 
-    arrays = []
-    for aid, label, description, factory in _array_specs(tamago_zip):
-        transfer = factory()
-        steering = transfer.response(grid_dirs, bin_freqs).permute(1, 0, 2)  # [Θ,C,F]
-        results = {"impulse": [], "noise": []}
-        example = None
-        for position, (true_az, paths) in enumerate(zip(true_azimuths, position_paths)):
-            rir = receiver_rir(paths, bands, transfer, config).cpu()
-            generator = torch.Generator().manual_seed(seed + position)
-            recordings = {
-                "impulse": rir,
-                "noise": _white_noise_recording(rir, noise_seconds, fs, generator),
+    selected = [
+        entry for entry in SCENES
+        if scene_ids is None or entry[0] in scene_ids
+    ]
+    if not selected:
+        raise ValueError(f"no scenes selected from {scene_ids!r}")
+
+    scenes = []
+    for (
+        scene_id, scene_label, scene_description, builder, receiver_xyz,
+        scene_radius,
+    ) in selected:
+        ring_radius = scene_radius if source_distance is None else source_distance
+        surface = builder(spacing=spacing, device=device, seed=seed)
+        simulator = AcousticSimulator(surface, bands, config)
+        receiver_pos = torch.tensor(receiver_xyz, device=device)
+
+        # Ring of source positions around the receiver at ear height. The
+        # offset keeps the true azimuths off both the tamago measurement grid
+        # (5°) and the MUSIC search grid, so steering interpolation matters.
+        true_azimuths = [
+            (source_offset_degrees + 360. * i / source_count) % 360.
+            for i in range(source_count)
+        ]
+        sources = [
+            torch.tensor([
+                receiver_xyz[0] + ring_radius * math.cos(math.radians(az)),
+                receiver_xyz[1] + ring_radius * math.sin(math.radians(az)),
+                receiver_xyz[2],
+            ], device=device)
+            for az in true_azimuths
+        ]
+
+        # Path sets depend only on the source position; simulate once and
+        # share across all arrays.
+        position_paths = [
+            simulator.paths(source, receiver_pos, max_order=max_order)
+            for source in sources
+        ]
+        path_stats = [
+            {
+                "azimuthDeg": az, "paths": len(paths),
+                "diffusePaths": int(paths.diffuse_mask().sum()),
             }
-            spectra = {}
-            for signal, recording in recordings.items():
-                floor = float(recording.abs().max()) * 1e-4
-                sensor = torch.Generator().manual_seed(seed * 1000 + position)
-                noisy = recording + floor * torch.randn(
-                    recording.shape, generator=sensor,
-                )
-                db = music_spectrum(noisy, steering, band, nfft, hop)
-                estimated = float(grid[int(db.argmax())])
-                error = _wrap_degrees(estimated - true_az)
-                results[signal].append({
-                    "trueAzimuthDeg": true_az,
-                    "estimatedAzimuthDeg": estimated,
-                    "errorDeg": round(error, 3),
-                })
-                spectra[signal] = db
-            if position == example_index:
-                example = {
-                    "trueAzimuthDeg": true_az,
-                    "gridDeg": [round(float(v), 2) for v in grid.tolist()],
-                    "impulseDb": [round(float(v), 2) for v in spectra["impulse"].tolist()],
-                    "noiseDb": [round(float(v), 2) for v in spectra["noise"].tolist()],
+            for az, paths in zip(true_azimuths, position_paths)
+        ]
+
+        arrays = []
+        for aid, label, description, transfer in array_specs:
+            steering = steerings[aid]
+            results = {"impulse": [], "noise": []}
+            example = None
+            for position, (true_az, paths) in enumerate(
+                zip(true_azimuths, position_paths)
+            ):
+                rir = receiver_rir(paths, bands, transfer, config).cpu()
+                generator = torch.Generator().manual_seed(seed + position)
+                recordings = {
+                    "impulse": rir,
+                    "noise": _white_noise_recording(rir, noise_seconds, fs, generator),
                 }
-        summary = {}
-        for signal, rows in results.items():
-            errors = torch.tensor([abs(row["errorDeg"]) for row in rows])
-            summary[signal] = {
-                "meanAbsDeg": round(float(errors.mean()), 3),
-                "rmseDeg": round(float(errors.square().mean().sqrt()), 3),
-                "maxAbsDeg": round(float(errors.max()), 3),
-            }
-            print(f"{label} / {signal}: 平均絶対誤差 {summary[signal]['meanAbsDeg']:.2f}°, "
-                  f"最大 {summary[signal]['maxAbsDeg']:.2f}°")
-        arrays.append({
-            "id": aid, "label": label, "description": description,
-            "channels": transfer.channels,
-            "results": results, "summary": summary, "example": example,
+                spectra = {}
+                for signal, recording in recordings.items():
+                    floor = float(recording.abs().max()) * 1e-4
+                    sensor = torch.Generator().manual_seed(seed * 1000 + position)
+                    noisy = recording + floor * torch.randn(
+                        recording.shape, generator=sensor,
+                    )
+                    db = music_spectrum(noisy, steering, band, nfft, hop)
+                    estimated = float(grid[int(db.argmax())])
+                    error = _wrap_degrees(estimated - true_az)
+                    results[signal].append({
+                        "trueAzimuthDeg": true_az,
+                        "estimatedAzimuthDeg": estimated,
+                        "errorDeg": round(error, 3),
+                    })
+                    spectra[signal] = db
+                if position == example_index:
+                    example = {
+                        "trueAzimuthDeg": true_az,
+                        "gridDeg": [round(float(v), 2) for v in grid.tolist()],
+                        "impulseDb": [round(float(v), 2) for v in spectra["impulse"].tolist()],
+                        "noiseDb": [round(float(v), 2) for v in spectra["noise"].tolist()],
+                    }
+            summary = {}
+            for signal, rows in results.items():
+                errors = torch.tensor([abs(row["errorDeg"]) for row in rows])
+                summary[signal] = {
+                    "meanAbsDeg": round(float(errors.mean()), 3),
+                    "rmseDeg": round(float(errors.square().mean().sqrt()), 3),
+                    "maxAbsDeg": round(float(errors.max()), 3),
+                }
+                print(f"[{scene_id}] {label} / {signal}: "
+                      f"平均絶対誤差 {summary[signal]['meanAbsDeg']:.2f}°, "
+                      f"最大 {summary[signal]['maxAbsDeg']:.2f}°")
+            arrays.append({
+                "id": aid, "label": label, "description": description,
+                "channels": transfer.channels,
+                "results": results, "summary": summary, "example": example,
+            })
+
+        scenes.append({
+            "id": scene_id,
+            "label": scene_label,
+            "description": scene_description,
+            "receiver": list(receiver_xyz),
+            "sourceDistanceM": ring_radius,
+            "sourceCount": source_count,
+            "gaussians": int(surface.centers.shape[0]),
+            "clusters": int(torch.unique(surface.cluster).numel()),
+            "pathStats": path_stats,
+            "arrays": arrays,
         })
 
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "config": {
             "device": device, "seed": seed, "spacingM": spacing,
@@ -234,19 +308,12 @@ def build_report(
             "musicBandHz": list(band_hz),
             "gridDegrees": grid_degrees,
             "sourceOffsetDegrees": source_offset_degrees,
+            "sourceCount": source_count,
             "noiseSeconds": noise_seconds,
             "sensorNoise": "ピーク比 1e-4 のガウス雑音",
             "sources": 1, "torchVersion": torch.__version__,
         },
-        "scene": {
-            "label": "長方形室 6 × 5 × 3 m",
-            "receiver": list(RECEIVER_POS),
-            "sourceDistanceM": source_distance,
-            "sourceCount": source_count,
-            "gaussians": int(surface.centers.shape[0]),
-            "pathStats": path_stats,
-        },
-        "arrays": arrays,
+        "scenes": scenes,
     }
 
 
@@ -288,9 +355,9 @@ th{color:var(--text);font-weight:600}td:first-child,th:first-child{text-align:le
 "use strict";
 const data=__DATA__;
 const COL={impulse:"#5de2c2",noise:"#ffbe5c"};
-const cfg=data.config,scene=data.scene;
+const cfg=data.config;
 document.getElementById("lead").textContent=
- `${scene.label}（拡散反射あり: ${cfg.diffuse.rays}レイ×最大${cfg.diffuse.maxBounces}バウンス、鏡面≤${cfg.maxOrder}次）で、受音点 (${scene.receiver.join(", ")}) の周囲 半径${scene.sourceDistanceM} m・${scene.sourceCount}方位に音源を置き、インパルスとホワイトノイズ（${cfg.noiseSeconds}秒）の疑似収録から広帯域SEVD-MUSIC（${cfg.musicBandHz[0]}–${cfg.musicBandHz[1]} Hz、STFT ${cfg.stft.nfft}/${cfg.stft.hop}、音源数1）で方位を推定し、真値との誤差を評価した。方位格子 ${cfg.gridDegrees}°。音源方位には${cfg.sourceOffsetDegrees}°のオフセットを与え、tamago計測格子（5°）・探索格子のいずれにも一致しない条件とした。`;
+ `全${data.scenes.length}シーン（長方形・L字・円柱付きL字・球面）で、受音点の周囲リング（シーン別半径）上の${cfg.sourceCount}方位に音源を置き（拡散反射あり: ${cfg.diffuse.rays}レイ×最大${cfg.diffuse.maxBounces}バウンス、鏡面≤${cfg.maxOrder}次）、インパルスとホワイトノイズ（${cfg.noiseSeconds}秒）の疑似収録から広帯域SEVD-MUSIC（${cfg.musicBandHz[0]}–${cfg.musicBandHz[1]} Hz、STFT ${cfg.stft.nfft}/${cfg.stft.hop}、音源数1）で方位を推定し、シーンごとに真値との誤差を評価した。方位格子 ${cfg.gridDegrees}°。音源方位には${cfg.sourceOffsetDegrees}°のオフセットを与え、tamago計測格子（5°）・探索格子のいずれにも一致しない条件とした。`;
 document.getElementById("footNote").innerHTML=
  `収録は各アレイの受音伝達関数（<a href="receiver-report.html">受音伝達関数レポート</a>参照）でシミュレートし、MUSICのステアリングベクトルにも同じ伝達関数を用いた（整合条件）。拡散反射経路は符号ランダム化された確率的散乱レイで、残響として定位のバイアス・分散要因になる。センサ雑音は${cfg.sensorNoise}。tamago_rectfのステアリングは最近傍（5°量子化）と球面調和補間（滑らか）の2方式を比較。`;
 function svgEl(t,a,x){const e=document.createElementNS("http://www.w3.org/2000/svg",t);for(const k in a)e.setAttribute(k,a[k]);if(x!=null)e.textContent=x;return e}
@@ -334,21 +401,46 @@ function errorChart(el,arr){
  }
 }
 const root=document.getElementById("sections");
-for(const arr of data.arrays){
+// シーン×アレイの横断サマリ表
+{
  const sec=document.createElement("section");
- const s=arr.summary;
- sec.innerHTML=`<h2>${arr.label}</h2><p class="desc">${arr.description}</p>
- <div class="legend"><span><i style="background:${COL.impulse}"></i>インパルス</span><span><i style="background:${COL.noise}"></i>ホワイトノイズ</span></div>
- <div class="charts"></div>
- <div class="table-wrap"><table><thead><tr><th>音源信号</th><th>平均絶対誤差 (deg)</th><th>RMSE (deg)</th><th>最大絶対誤差 (deg)</th></tr></thead><tbody>
- <tr><td>インパルス</td><td>${s.impulse.meanAbsDeg.toFixed(2)}</td><td>${s.impulse.rmseDeg.toFixed(2)}</td><td>${s.impulse.maxAbsDeg.toFixed(2)}</td></tr>
- <tr><td>ホワイトノイズ</td><td>${s.noise.meanAbsDeg.toFixed(2)}</td><td>${s.noise.rmseDeg.toFixed(2)}</td><td>${s.noise.maxAbsDeg.toFixed(2)}</td></tr>
- </tbody></table></div>`;
+ const rows=[];
+ for(const scene of data.scenes)
+  for(const arr of scene.arrays){
+   const s=arr.summary;
+   rows.push(`<tr><td>${scene.label}</td><td>${arr.label}</td>`+
+    `<td>${s.impulse.meanAbsDeg.toFixed(2)}</td><td>${s.impulse.rmseDeg.toFixed(2)}</td><td>${s.impulse.maxAbsDeg.toFixed(2)}</td>`+
+    `<td>${s.noise.meanAbsDeg.toFixed(2)}</td><td>${s.noise.rmseDeg.toFixed(2)}</td><td>${s.noise.maxAbsDeg.toFixed(2)}</td></tr>`);
+  }
+ sec.innerHTML=`<h2>シーン横断サマリ</h2>
+ <div class="table-wrap"><table><thead>
+ <tr><th rowspan="2">シーン</th><th rowspan="2">アレイ</th><th colspan="3">インパルス (deg)</th><th colspan="3">ホワイトノイズ (deg)</th></tr>
+ <tr><th>平均</th><th>RMSE</th><th>最大</th><th>平均</th><th>RMSE</th><th>最大</th></tr>
+ </thead><tbody>${rows.join("")}</tbody></table></div>`;
  root.append(sec);
- const holder=sec.querySelector(".charts");
- for(const[title,fn]of[[`MUSIC空間スペクトル例（真値 ${arr.example.trueAzimuthDeg.toFixed(0)}°）`,spectrumChart],["推定方位 vs 真の方位",scatterChart],["方位別の絶対定位誤差",errorChart]]){
-  const wrap=document.createElement("div");wrap.className="chart-wrap";
-  wrap.innerHTML=`<h3>${title}</h3>`;holder.append(wrap);fn(wrap,arr);
+}
+for(const scene of data.scenes){
+ const head=document.createElement("section");
+ const meanPaths=Math.round(scene.pathStats.reduce((s,r)=>s+r.paths,0)/scene.pathStats.length);
+ const meanDiffuse=Math.round(scene.pathStats.reduce((s,r)=>s+r.diffusePaths,0)/scene.pathStats.length);
+ head.innerHTML=`<h2>${scene.label}</h2><p class="desc">${scene.description} — Gaussian ${scene.gaussians.toLocaleString()}点 / ${scene.clusters}クラスタ、受音点 (${scene.receiver.join(", ")})、音源リング半径 ${scene.sourceDistanceM} m、平均経路数 ${meanPaths}（うち拡散 ${meanDiffuse}）/方位。</p>`;
+ root.append(head);
+ for(const arr of scene.arrays){
+  const sec=document.createElement("section");
+  const s=arr.summary;
+  sec.innerHTML=`<h3 style="margin:24px 0 4px;font-size:16px">${arr.label}</h3><p class="desc">${arr.description}</p>
+  <div class="legend"><span><i style="background:${COL.impulse}"></i>インパルス</span><span><i style="background:${COL.noise}"></i>ホワイトノイズ</span></div>
+  <div class="charts"></div>
+  <div class="table-wrap"><table><thead><tr><th>音源信号</th><th>平均絶対誤差 (deg)</th><th>RMSE (deg)</th><th>最大絶対誤差 (deg)</th></tr></thead><tbody>
+  <tr><td>インパルス</td><td>${s.impulse.meanAbsDeg.toFixed(2)}</td><td>${s.impulse.rmseDeg.toFixed(2)}</td><td>${s.impulse.maxAbsDeg.toFixed(2)}</td></tr>
+  <tr><td>ホワイトノイズ</td><td>${s.noise.meanAbsDeg.toFixed(2)}</td><td>${s.noise.rmseDeg.toFixed(2)}</td><td>${s.noise.maxAbsDeg.toFixed(2)}</td></tr>
+  </tbody></table></div>`;
+  root.append(sec);
+  const holder=sec.querySelector(".charts");
+  for(const[title,fn]of[[`MUSIC空間スペクトル例（真値 ${arr.example.trueAzimuthDeg.toFixed(0)}°）`,spectrumChart],["推定方位 vs 真の方位",scatterChart],["方位別の絶対定位誤差",errorChart]]){
+   const wrap=document.createElement("div");wrap.className="chart-wrap";
+   wrap.innerHTML=`<h3>${title}</h3>`;holder.append(wrap);fn(wrap,arr);
+  }
  }
 }
 </script></body></html>
@@ -376,11 +468,15 @@ def main() -> None:
     parser.add_argument("--diffuse-rays", type=int, default=1024)
     parser.add_argument("--rir-seconds", type=float, default=.25)
     parser.add_argument("--source-count", type=int, default=12)
-    parser.add_argument("--source-distance", type=float, default=1.5)
+    parser.add_argument("--source-distance", type=float, default=None,
+                        help="音源リング半径の上書き(既定: シーン別の値)")
     parser.add_argument("--source-offset-degrees", type=float, default=7.5)
     parser.add_argument("--noise-seconds", type=float, default=1.0)
     parser.add_argument("--grid-degrees", type=float, default=1.0)
     parser.add_argument("--tamago-zip", default=str(Path("tools") / "tamago_rectf.zip"))
+    parser.add_argument("--scenes", nargs="+", default=None,
+                        choices=[entry[0] for entry in SCENES],
+                        help="評価するシーンID(既定: 全シーン)")
     parser.add_argument("--output-json", default="results/music-report-results.json")
     parser.add_argument("--output-html", default="viewer/music-report.html")
     args = parser.parse_args()
@@ -389,6 +485,7 @@ def main() -> None:
         args.diffuse_rays, args.rir_seconds, args.source_count,
         args.source_distance, args.source_offset_degrees, args.noise_seconds,
         grid_degrees=args.grid_degrees, tamago_zip=args.tamago_zip,
+        scene_ids=args.scenes,
     )
     json_path, html_path = write_report(bundle, args.output_json, args.output_html)
     print(f"Results -> {json_path}; report -> {html_path}")
