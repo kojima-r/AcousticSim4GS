@@ -16,7 +16,8 @@ from .data import GaussianSurface, SimulationConfig
 from .density_benchmark import _target_directions
 from .geometry import GaussianIndex, soft_hit
 from .scenes import (
-    combined_shoebox_gaussians, cylinder_room_gaussians, shoebox_gaussians,
+    baffle_room_gaussians, combined_shoebox_gaussians, cylinder_room_gaussians,
+    shoebox_gaussians,
     sphere_gaussians,
 )
 from .simulator import AcousticSimulator
@@ -37,6 +38,10 @@ SCENES = (
     (
         "cylinder-room", "2b) 円柱付きL字室", cylinder_room_gaussians,
         (1.5, 2.8, 1.5), (1.2, 1.5, 1.4), (5.4, 5.2, 1.2),
+    ),
+    (
+        "baffle-room", "2c) 薄板スクリーン付き長方形室", baffle_room_gaussians,
+        (1.5, 2.5, 1.5), (1.2, 1.6, 1.3), (4.8, 3.4, 1.6),
     ),
     (
         "sphere", "3) 球面", sphere_gaussians,
@@ -540,7 +545,7 @@ th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-size:11
 </style></head><body><main>
 <div class="eyebrow">AcousticSim4GS / ablation study</div>
 <h1>Gaussian広がり・クラスタ数<br>アブレーションレポート</h1>
-<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="density-report.html">密度・透過率</a> / <b>アブレーション</b> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a></p>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <b>アブレーション</b> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a></p>
 <p class="lead">Surface-Aligned Gaussian Soft Hit方式の主要パラメータを1つずつ変化させ、表面被覆（透過率）、音響経路探索、RIR指標、計算時間への影響を測定した。基準設定: 点間隔 <span id="spacing"></span> m、Gaussian σ <span id="sigma"></span> m、support σ 3.0、法線ゲート 25°、最大3次反射。</p>
 <div id="axes"></div>
 <p class="note"><b>測定条件:</b> device=<span id="device"></span>、レイ数 <span id="rays"></span>、seed <span id="seed"></span>、帯域 125–4000 Hz。透過率は形状表面へ向けたレイのSoft Hit未検出率。パス探索はscan-faithful境界（有限Gaussian支持＋全区間遮蔽検証）で実施。

@@ -11,7 +11,8 @@ import torch
 
 from .data import GaussianSurface
 from .scenes import (
-    combined_shoebox_gaussians, cylinder_room_gaussians, shoebox_gaussians,
+    baffle_room_gaussians, combined_shoebox_gaussians, cylinder_room_gaussians,
+    shoebox_gaussians,
     sphere_gaussians,
 )
 from .spz import load_spz
@@ -82,6 +83,12 @@ def build_report(
             "cylinder-room", "2b) 円柱付きL字室",
             "L字室に床から天井までの円柱17本（半径0.20 m、千鳥配置）を立てた室。クラスタ＝壁面8＋円柱ごとの角度6セクタ×17本（曲面の平面近似単位）。",
             cylinder_room_gaussians(spacing=spacing, device=device, seed=seed),
+            display_max_points,
+        ),
+        scene_payload(
+            "baffle-room", "2c) 薄板スクリーン付き長方形室",
+            "長方形室に厚さ0.06 mの薄板スラット4枚のスクリーン（中央ギャップ0.4 m）。クラスタ＝壁面6＋スラット両面2×4枚（薄板の各面が独立平面）。",
+            baffle_room_gaussians(spacing=spacing, device=device, seed=seed),
             display_max_points,
         ),
         scene_payload(
@@ -163,7 +170,7 @@ canvas{width:100%;height:560px;display:block;border-radius:16px;cursor:grab}
 </style></head><body><main>
 <p class="eyebrow">Surface-Aligned Gaussian Soft Hit</p>
 <h1>3DGS クラスタリング可視化</h1>
-<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <b>クラスタリング</b> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a></p>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <b>クラスタリング</b> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a></p>
 <p class="lead">各シーンのGaussian点群を音響クラスタ（image-source列挙とSoft Hit統合の平面近似単位）ごとに色分けして表示する。凡例のクラスタをクリックすると表示/非表示を切り替えられる。</p>
 <div class="tabs" id="tabs"></div>
 <p class="scene-desc" id="sceneDesc"></p>
@@ -175,6 +182,10 @@ canvas{width:100%;height:560px;display:block;border-radius:16px;cursor:grab}
   <div class="side">
     <h3>クラスタ（クリックで表示切替）</h3>
     <div class="stats" id="stats"></div>
+    <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin:0 0 8px">Near clip
+      <input id="nearClip" type="range" min="0" max="95" value="0" style="flex:1">
+      <output id="nearClipValue" style="font:600 11px ui-monospace,monospace;color:var(--cyan)">0%</output>
+    </label>
     <div class="legend" id="legend"></div>
     <div class="controls">
       <button id="showAll">すべて表示</button>
@@ -188,7 +199,7 @@ canvas{width:100%;height:560px;display:block;border-radius:16px;cursor:grab}
 "use strict";
 const data=__DATA__;
 const canvas=document.getElementById("viewport"),ctx=canvas.getContext("2d",{alpha:false});
-const state={scene:0,yaw:-.72,pitch:.5,zoom:1,panX:0,panY:0,drag:false,shifted:false,lastX:0,lastY:0,hidden:new Set()};
+const state={scene:0,yaw:-.72,pitch:.5,zoom:1,panX:0,panY:0,drag:false,shifted:false,lastX:0,lastY:0,nearClip:0,hidden:new Set()};
 let scene=null,center=[0,0,0],span=1,colors=[];
 function clusterColor(rank,total){
   const hue=(rank*137.508)%360,light=total>48?(rank%2?66:50):58;
@@ -230,10 +241,13 @@ function render(){
   ctx.fillStyle="#0a0e0d";ctx.fillRect(0,0,rect.width,rect.height);
   if(scene){
     boundsBox();
+    const clip=state.nearClip>0?span*(2*state.nearClip-1):-Infinity;
     const order=[];
     for(let i=0;i<scene.centers.length;i++){
       if(state.hidden.has(scene.cluster[i]))continue;
-      const p=project(scene.centers[i]);order.push([p[2],i,p]);
+      const p=project(scene.centers[i]);
+      if(p[2]<clip)continue;
+      order.push([p[2],i,p]);
     }
     order.sort((u,v)=>u[0]-v[0]);
     const ranks=colors,total=scene.clusterCount;
@@ -259,6 +273,8 @@ document.getElementById("legend").addEventListener("click",e=>{
 });
 document.getElementById("showAll").onclick=()=>{state.hidden.clear();document.querySelectorAll(".chip").forEach(c=>c.classList.remove("hidden-cluster"))};
 document.getElementById("resetView").onclick=()=>Object.assign(state,{yaw:-.72,pitch:.5,zoom:1,panX:0,panY:0});
+const nearClipInput=document.getElementById("nearClip");
+nearClipInput.addEventListener("input",()=>{state.nearClip=Number(nearClipInput.value)/100;document.getElementById("nearClipValue").value=nearClipInput.value+"%"});
 canvas.addEventListener("pointerdown",e=>{state.drag=true;state.shifted=e.shiftKey;state.lastX=e.clientX;state.lastY=e.clientY;canvas.setPointerCapture(e.pointerId)});
 canvas.addEventListener("pointermove",e=>{
   if(!state.drag)return;

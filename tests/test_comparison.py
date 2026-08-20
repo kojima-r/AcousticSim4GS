@@ -75,9 +75,9 @@ class ComparisonBenchmarkTests(unittest.TestCase):
             self.assertEqual(bundle["benchmarkSuite"]["spzClusterBins"], 2)
             self.assertEqual(
                 [scene["id"] for scene in bundle["scenes"]],
-                ["rectangle", "combined-rectangles", "cylinder-room", "sphere", "sample-spz"],
+                ["rectangle", "combined-rectangles", "cylinder-room", "baffle-room", "sphere", "sample-spz"],
             )
-            self.assertEqual(len(bundle["benchmarks"]), 5)
+            self.assertEqual(len(bundle["benchmarks"]), 6)
             for scene in bundle["scenes"]:
                 self.assertIn("benchmark", scene)
                 self.assertGreater(scene["benchmark"]["raysPerSecond"], 0)

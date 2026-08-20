@@ -1,0 +1,820 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3DGS Soft Hit アルゴリズム解説</title>
+<!-- 数式レンダリングのみ MathJax (CDN) を使用: hmc-report.html と並ぶユーザー指定の例外 -->
+<script>window.MathJax={tex:{inlineMath:[["\\(","\\)"]],displayMath:[["$$","$$"]]},chtml:{displayAlign:"left",displayIndent:"1em"}};</script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#07110f;--panel:#0d1b18;--line:#26453d;--text:#e7f4ef;--muted:#9cb7ae;--cyan:#5de2c2;--amber:#ffbe5c;--pink:#ff7795;--purple:#c98bff}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 15% 0,#15352c 0,transparent 35%),var(--bg);color:var(--text);font:15px/1.7 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:40px 24px 64px}a{color:var(--cyan)}
+h1{font-size:clamp(26px,4.5vw,44px);line-height:1.05;margin:8px 0 12px;letter-spacing:-.04em}
+h2{font-size:clamp(18px,2.6vw,26px);margin:44px 0 8px;letter-spacing:-.02em;color:var(--text)}
+h3{margin:22px 0 4px;font-size:15px;color:var(--cyan)}
+.eyebrow{color:var(--cyan);font-weight:700;letter-spacing:.16em;text-transform:uppercase;font-size:12px}
+.lead{max-width:920px;color:var(--muted);font-size:15px}
+p{max-width:940px;color:var(--muted);font-size:14px;margin:8px 0}
+.report-nav{margin:2px 0 0;font-size:13px;color:var(--muted)}.report-nav a{color:var(--cyan)}.report-nav b{color:var(--text);font-weight:600}
+figure{margin:18px 0;background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:14px;padding:16px}
+figure svg{width:100%;height:auto;display:block}
+figcaption{margin-top:8px;font-size:12.5px;color:var(--muted)}
+figcaption b{color:var(--text)}
+mjx-container{color:var(--text)}
+mjx-container[display="true"]{margin:10px 0!important;overflow-x:auto;overflow-y:hidden}
+.table-wrap{background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font:12.5px ui-monospace,monospace}
+th,td{padding:4px 8px;text-align:left;border-bottom:1px solid #1c332d;color:var(--muted)}
+th{color:var(--text);font-weight:600}
+td.group{color:var(--cyan);font-weight:700;padding-top:12px}
+code{background:#12241f;border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:12.5px;color:var(--text)}
+.note{color:var(--muted);font-size:13px;max-width:940px;margin-top:22px}
+</style></head><body><main>
+<p class="eyebrow">Surface-Aligned Gaussian Soft Hit</p>
+<h1>3DGS Soft Hit アルゴリズム</h1>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <b>アルゴリズム</b> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a></p>
+<p class="lead">3D Gaussian Splatting シーンを三角形メッシュへ変換せずに、表面整列 Gaussian の集合の上で直接ルームインパルス応答（RIR）を計算する本実装のアルゴリズムを、数式と図で説明する。中核は、レイと個々の Gaussian 接平面の交差を深度・法線・クラスタのゲートで統合して1つの「仮想ヒット」を合成する <b>Soft Hit</b> 演算であり、鏡面経路（クラスタ平面上の鏡像法、image source 法）と拡散経路（確率的散乱レイ）の両方がこの演算の上に構築される。全処理はテンソル化されており CPU / CUDA で同一の結果を返す。</p>
+
+<h2>1. 全体パイプライン</h2>
+<p>入力の 3DGS シーン（SPZ ファイルまたは手続き生成）は、まず表面整列 Gaussian の集合 <code>GaussianSurface</code> に変換される。経路生成は決定的な鏡面経路（クラスタ平面×鏡像法）と確率的な拡散経路（散乱レイ）の2系統で、どちらも Soft Hit による交差・遮蔽検証を共有する。得られた経路集合 <code>AcousticPaths</code> は周波数領域で RIR に合成され、音響指標・ビューワ表示へ流れる。</p>
+<figure>
+<svg viewBox="0 0 900 210" role="img" aria-label="パイプライン概要図">
+<defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#547068"/></marker>
+</defs>
+<g font-family="system-ui" font-size="12.5">
+<rect x="8" y="60" width="128" height="66" rx="10" fill="#12241f" stroke="#26453d"/>
+<text x="72" y="87" fill="#e7f4ef" text-anchor="middle">3DGSシーン</text>
+<text x="72" y="106" fill="#9cb7ae" text-anchor="middle" font-size="11">SPZ / 手続き生成（§2）</text>
+<rect x="168" y="60" width="150" height="66" rx="10" fill="#12241f" stroke="#26453d"/>
+<text x="243" y="82" fill="#e7f4ef" text-anchor="middle">GaussianSurface</text>
+<text x="243" y="100" fill="#9cb7ae" text-anchor="middle" font-size="11">表面整列・材料・</text>
+<text x="243" y="115" fill="#9cb7ae" text-anchor="middle" font-size="11">クラスタ（§3）</text>
+<rect x="350" y="14" width="190" height="76" rx="10" fill="#12241f" stroke="#5de2c2"/>
+<text x="445" y="38" fill="#5de2c2" text-anchor="middle">鏡面経路（決定的）</text>
+<text x="445" y="56" fill="#9cb7ae" text-anchor="middle" font-size="11">クラスタ平面 × 鏡像法</text>
+<text x="445" y="72" fill="#9cb7ae" text-anchor="middle" font-size="11">§5</text>
+<rect x="350" y="112" width="190" height="76" rx="10" fill="#12241f" stroke="#c98bff"/>
+<text x="445" y="136" fill="#c98bff" text-anchor="middle">拡散経路（確率的）</text>
+<text x="445" y="154" fill="#9cb7ae" text-anchor="middle" font-size="11">散乱レイ + Lambert接続</text>
+<text x="445" y="170" fill="#9cb7ae" text-anchor="middle" font-size="11">§6</text>
+<rect x="356" y="86" width="178" height="22" rx="6" fill="#0d1b18" stroke="#ffbe5c" stroke-dasharray="3 3"/>
+<text x="445" y="101" fill="#ffbe5c" text-anchor="middle" font-size="11">Soft Hit（§4）交差・遮蔽検証</text>
+<rect x="572" y="60" width="140" height="66" rx="10" fill="#12241f" stroke="#26453d"/>
+<text x="642" y="82" fill="#e7f4ef" text-anchor="middle">AcousticPaths</text>
+<text x="642" y="100" fill="#9cb7ae" text-anchor="middle" font-size="11">L, k, τ, 帯域ゲイン,</text>
+<text x="642" y="115" fill="#9cb7ae" text-anchor="middle" font-size="11">拡散フラグ</text>
+<rect x="744" y="60" width="148" height="66" rx="10" fill="#12241f" stroke="#26453d"/>
+<text x="818" y="82" fill="#e7f4ef" text-anchor="middle">RIR合成（§7）</text>
+<text x="818" y="100" fill="#9cb7ae" text-anchor="middle" font-size="11">遅延応答×励振→逆FFT</text>
+<text x="818" y="115" fill="#9cb7ae" text-anchor="middle" font-size="11">指標 / ビューワ</text>
+<line x1="136" y1="93" x2="164" y2="93" stroke="#547068" stroke-width="1.4" marker-end="url(#ar)"/>
+<line x1="318" y1="93" x2="346" y2="52" stroke="#547068" stroke-width="1.4" marker-end="url(#ar)"/>
+<line x1="318" y1="93" x2="346" y2="150" stroke="#547068" stroke-width="1.4" marker-end="url(#ar)"/>
+<line x1="540" y1="52" x2="568" y2="88" stroke="#547068" stroke-width="1.4" marker-end="url(#ar)"/>
+<line x1="540" y1="150" x2="568" y2="100" stroke="#547068" stroke-width="1.4" marker-end="url(#ar)"/>
+<line x1="712" y1="93" x2="740" y2="93" stroke="#547068" stroke-width="1.4" marker-end="url(#ar)"/>
+</g>
+</svg>
+<figcaption><b>図1: 全体パイプライン。</b>鏡面・拡散の両経路生成が Soft Hit 演算（交差の仮想ヒット統合と区間遮蔽検証）を共有する。</figcaption>
+</figure>
+
+<h2>2. シーン入力: 手続き生成と SPZ 読み込み・クラスタリング</h2>
+<p>シーン（<code>GaussianSurface</code>）は2つの経路で得る。検証・比較実験用の<b>手続き生成</b>（長方形室・L字室・円柱付きL字室・薄板スクリーン室・球面・細柱の森）と、実スキャンの 3DGS を読み込む <b>SPZ ファイル入力</b>（Niantic SPZ v1〜v4 の純 Python リーダ。v4 の伸長のみシステムの libzstd を使用）である。本節で構成する各量（中心・接平面基底・分散・法線・信頼度・材料・クラスタ）の記法と役割は §3 で正式に定義する。</p>
+
+<h3>手続き生成（scenes.py）</h3>
+<p>平面（壁・床・天井）は、面上の格子（間隔 \(\Delta x\)、既定 0.30〜0.40 m）にスプラット中心を置き、接平面内の等方分散 \(\sigma^2 = (0.58\,\Delta x)^2\)（隣接スプラットの支持が滑らかに重なる比率）、面の厳密な法線・基底、信頼度 \(\kappa_i = 0.95\)、既定材料（後述）を与える。<b>クラスタは幾何的な面そのもの</b>で、長方形室は6面＝6クラスタ、L字室は2直方体の結合になる。</p>
+<p>曲面はクラスタを「接平面の束」として離散化する。球面は Fibonacci 格子（点数 \(\lceil 4\pi r_{\mathrm{sp}}^2/\Delta x^2\rceil\)、\(r_{\mathrm{sp}}\): 球半径、法線は径方向）を方位×仰角のビンでクラスタ化し（既定 \(8\times3=24\) 面、高精細比較では96面）、円柱は外向き法線の帯状格子を柱ごとに \(N_{\mathrm{sec}}\) 個の方位セクタへ分割する（既定6）。§5 の鏡像法はこのクラスタ数だけの接平面で曲面を近似するため、分割を細かくするほど曲面反射は正確になる（列挙コストとのトレードオフ。アブレーションレポート参照）。細い円柱では格子間隔と σ を半径に応じて縮小し（\(\Delta x \le r_{\mathrm{cyl}}/2\)、\(\sigma \le r_{\mathrm{cyl}}/3.5\)）、§4 の自己交差クリップと合わせて凸面の偽遮蔽を防ぐ。</p>
+
+<h3>SPZ 読み込み（spz.py）</h3>
+<p>SPZ は視覚用 3DGS のパラメータ（位置・logスケール・回転四元数・不透明度・色・球面調和係数）を格納し、音響材料は持たない。各スプラットの 3D 共分散を §3 の表面整列表現へ写像する: 四元数から回転行列 \(Q_i\)（列 \(q_{i,1},q_{i,2},q_{i,3}\) が主軸方向）を作り、3軸の分散 \(v_{i,k} = e^{2\lambda_{i,k}}\)（\(\lambda_{i,k}\): logスケール）を降順に並べ替えて</p>
+$$
+v_{i,(1)} \ge v_{i,(2)} \ge v_{i,(3)},\qquad
+T_i = \big[\,q_{i,(1)}\ \ q_{i,(2)}\,\big],\qquad
+n_i = q_{i,(3)},\qquad
+(\sigma_{i,1}^2,\ \sigma_{i,2}^2) = (v_{i,(1)},\ v_{i,(2)})
+$$
+<p>すなわち<b>大きい2軸を接平面、最小軸を法線</b>とする（3DGS の再構成ではスプラットが面に張り付いて薄く潰れるため、最小軸が面の法線に対応する）。四元数由来の軸は符号が不定なので、シーン重心 \(\bar c\) から外向きになるよう整列する: \((c_i-\bar c)\cdot n_i < 0\) なら \(n_i \leftarrow -n_i\)（向かい合う壁の面が同じクラスタへ混ざるのを防ぐ）。信頼度は不透明度と「面らしさ」の積で与える:</p>
+$$
+\kappa_i \;=\; \mathrm{op}_i \cdot \Big(1 - \frac{v_{i,(3)}}{v_{i,(2)}}\Big)_{[0,1]}
+$$
+<p>（\(\mathrm{op}_i\): 不透明度、\((\cdot)_{[0,1]}\): 0〜1へのクランプ。最小軸が第2軸に比べて潰れているほど平面らしく、信頼度が高い）。\(\mathrm{op}_i < 1/255\) のスプラットは除外し、点数上限がある場合は不透明度の上位を残す。材料は SPZ に存在しないため既定のエネルギー配分 \([0.18,\ 0.72,\ 0.09,\ 0.01]\) を全帯域に付与する（実測IRがあれば <code>calibration.py</code> の勾配ベース較正で材料を帯域別に調整できる。RIR が材料に対して微分可能なため）。</p>
+
+<h3>SPZ のクラスタリング</h3>
+<p>クラスタは §5 の鏡像法の反射平面の単位になるため、「同じ平面とみなせるスプラットの集まり」に分かれていればよい。実装は2段の量子化で行う（図2）:</p>
+$$
+\mathrm{ax}_i = \arg\max_k |n_{i,k}|,\qquad
+\gamma_i = 2\,\mathrm{ax}_i + \mathbb 1[n_{i,\mathrm{ax}_i} < 0],\qquad
+\beta_i = \Big\lfloor N_{\mathrm{bin}}\, \frac{c_{i,\mathrm{ax}_i} - \min}{\max - \min} \Big\rfloor,\qquad
+\mathrm{cl}(i) = \gamma_i\, N_{\mathrm{bin}} + \beta_i
+$$
+<p><b>第1段（法線の量子化）:</b> 法線 \(n_i\) を最も成分の大きい主軸方向（±x・±y・±z の6方向）に割り当てて6グループ \(\gamma_i\) に分ける（\(\mathbb 1[\cdot]\): 指示関数）。部屋の6面のような軸整列した面はこれだけで分離できる。<b>第2段（空間ビン）:</b> 同じ向きでも位置の違う平行な面（向かい合う壁の間の仕切り壁など）を分けるため、各グループ内で法線軸方向の座標 \(c_{i,\mathrm{ax}_i}\) をグループの範囲で正規化して \(N_{\mathrm{bin}}\) 等分（既定2）し、空間ビン \(\beta_i\) を得る。クラスタ内の平面のあてはめ自体は §5 冒頭の信頼度加重平均が行うため、量子化には「別の平面が同じクラスタに混ざらないこと」だけが要求される。結果はクラスタリングレポートで全シーンの色分け点群として確認できる。</p>
+<figure>
+<svg viewBox="0 0 900 300" role="img" aria-label="SPZクラスタリングの2段量子化">
+<defs>
+<marker id="arK" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#547068"/></marker>
+</defs>
+<g font-family="system-ui" font-size="12">
+<line x1="450" y1="24" x2="450" y2="276" stroke="#26453d"/>
+<!-- (a) normal quantization -->
+<text x="24" y="32" fill="#e7f4ef">(a) 第1段: 法線を主軸 ±x, ±y, ±z に量子化 → γ_i</text>
+<rect x="80" y="70" width="280" height="170" fill="none" stroke="#26453d"/>
+<g fill="#5de2c2"><circle cx="80" cy="100" r="4"/><circle cx="80" cy="140" r="4"/><circle cx="80" cy="180" r="4"/><circle cx="80" cy="215" r="4"/></g>
+<g stroke="#5de2c2" stroke-width="1.2"><line x1="84" y1="140" x2="112" y2="140" marker-end="url(#arK)"/></g>
+<text x="92" y="128" fill="#5de2c2">+x</text>
+<g fill="#ffbe5c"><circle cx="360" cy="100" r="4"/><circle cx="360" cy="140" r="4"/><circle cx="360" cy="180" r="4"/><circle cx="360" cy="215" r="4"/></g>
+<g stroke="#ffbe5c" stroke-width="1.2"><line x1="356" y1="140" x2="328" y2="140" marker-end="url(#arK)"/></g>
+<text x="330" y="128" fill="#ffbe5c">−x</text>
+<g fill="#c98bff"><circle cx="130" cy="240" r="4"/><circle cx="180" cy="240" r="4"/><circle cx="230" cy="240" r="4"/><circle cx="280" cy="240" r="4"/><circle cx="330" cy="240" r="4"/></g>
+<g stroke="#c98bff" stroke-width="1.2"><line x1="230" y1="236" x2="230" y2="208" marker-end="url(#arK)"/></g>
+<text x="238" y="216" fill="#c98bff">+z</text>
+<g fill="#ff7795"><circle cx="130" cy="70" r="4"/><circle cx="180" cy="70" r="4"/><circle cx="230" cy="70" r="4"/><circle cx="280" cy="70" r="4"/><circle cx="330" cy="70" r="4"/></g>
+<g stroke="#ff7795" stroke-width="1.2"><line x1="230" y1="74" x2="230" y2="102" marker-end="url(#arK)"/></g>
+<text x="238" y="100" fill="#ff7795">−z</text>
+<text x="24" y="276" fill="#9cb7ae">色 ＝ 法線方向グループ γ_i（断面図のため4方向。3Dでは6）</text>
+<!-- (b) spatial bins -->
+<text x="486" y="32" fill="#e7f4ef">(b) 第2段: 同一グループ内を法線軸座標で N_bin 分割 → β_i</text>
+<rect x="530" y="70" width="320" height="170" fill="none" stroke="#26453d"/>
+<g fill="#5de2c2"><circle cx="530" cy="100" r="4"/><circle cx="530" cy="140" r="4"/><circle cx="530" cy="180" r="4"/><circle cx="530" cy="215" r="4"/></g>
+<g stroke="#5de2c2" stroke-width="1.2"><line x1="534" y1="140" x2="562" y2="140" marker-end="url(#arK)"/></g>
+<g fill="#c98bff"><circle cx="720" cy="100" r="4"/><circle cx="720" cy="140" r="4"/><circle cx="720" cy="180" r="4"/><circle cx="720" cy="215" r="4"/></g>
+<g stroke="#c98bff" stroke-width="1.2"><line x1="724" y1="140" x2="752" y2="140" marker-end="url(#arK)"/></g>
+<text x="700" y="90" fill="#c98bff">仕切り壁（同じ +x 向き）</text>
+<line x1="530" y1="256" x2="850" y2="256" stroke="#547068" stroke-width="1"/>
+<line x1="640" y1="250" x2="640" y2="262" stroke="#547068"/>
+<text x="560" y="252" fill="#9cb7ae">β=0</text>
+<text x="770" y="252" fill="#9cb7ae">β=1</text>
+<text x="486" y="288" fill="#9cb7ae">法線が同じ +x でも位置で別クラスタに分離 → 鏡像法で別の反射平面になる</text>
+</g>
+</svg>
+<figcaption><b>図2: SPZ シーンのクラスタリング（2段量子化）。</b>(a) 法線を最も近い主軸方向に量子化して6グループに分け、(b) 同じ向きのグループ内では法線軸方向の座標を \(N_{\mathrm{bin}}\)（既定2）等分して平行な面を分離する。クラスタは §5 の鏡像法の反射平面の単位になり、クラスタ内の平面パラメータは信頼度加重平均で決まる。</figcaption>
+</figure>
+
+<h2>3. 表面整列 Gaussian 表現</h2>
+<p>シーンは \(N\) 個の表面整列 Gaussian（スプラット）で表す。各スプラット \(i\) は、中心 \(c_i\in\mathbb R^3\)、接平面基底 \(T_i\in\mathbb R^{3\times2}\)（列が接平面内の直交単位ベクトル）、接平面内の分散 \(\sigma_{i,1}^2,\sigma_{i,2}^2\)（各軸方向の広がり）、法線 \(n_i\)、幾何信頼度 \(\kappa_i\in[0,1]\)、クラスタ id \(\mathrm{cl}(i)\)（平面的な面に対応）、帯域別材料 \(M_i\in\mathbb R^{B\times4}\) を持つ。ここで \(B\) は周波数帯域の数で、既定では中心周波数 125・250・500・1000・2000・4000 Hz の \(B=6\) 帯域を用い、以後 \(b=1,\dots,B\) を帯域の添字とする。材料の各行（帯域）はエネルギー配分 \([\text{吸収},\ \text{鏡面},\ \text{拡散},\ \text{透過}]\) で、行和が1になるよう正規化される。</p>
+<p>点 \(x\) におけるスプラット \(i\) の支持（サポート）は、次の3つの量の連鎖で定義する:</p>
+$$
+u_i(x) = T_i^{\top}(x - c_i)\in\mathbb R^2
+\;\;\longrightarrow\;\;
+D_i(x) = \sqrt{\frac{u_{i,1}^2}{\sigma_{i,1}^2} + \frac{u_{i,2}^2}{\sigma_{i,2}^2}}
+\;\;\longrightarrow\;\;
+G_i^{\mathrm{support}}(x) = \kappa_i\, e^{-D_i^2(x)/2}
+$$
+<p>すなわち、\(u_i(x)\) は点 \(x\) をスプラットの接平面に射影した<b>2次元の局所座標</b>、\(D_i(x)\) はその座標を軸ごとの標準偏差 \(\sigma_{i,1},\sigma_{i,2}\) で正規化した<b>無次元距離</b>（\(D_i=1\) が 1σ 楕円、\(D_i=2\) が 2σ 楕円に対応）、\(G_i^{\mathrm{support}}(x)\) はその距離で滑らかに減衰する Gaussian 値に信頼度 \(\kappa_i\) を乗じた<b>支持ゲート</b>（そのスプラットが点 \(x\) をどれだけ「覆っている」かを表す重み。§4 の統合重み \(\hat w_i\) とは別の記号）である。\(D_i(x) \le s\)（既定 \(s=3\)、つまり 3σ 楕円の内側）の範囲だけを有限支持として扱い、それより外は支持なしとみなす。レイとの交差候補の絞り込みは、各スプラットの 3σ 楕円を覆う軸平行の直方体（バウンディングボックス）とレイの交差判定で行う（<code>GaussianIndex</code>。全スプラット一括のテンソル演算で、将来 GPU 向けの階層構造に差し替えられるようインタフェースを分離してある）。</p>
+<figure>
+<svg viewBox="0 0 900 300" role="img" aria-label="表面整列Gaussianの構成要素">
+<defs>
+<marker id="arT" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5de2c2"/></marker>
+<marker id="arN" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff7795"/></marker>
+</defs>
+<g font-family="system-ui" font-size="12">
+<!-- left: one splat with basis, normal, query point -->
+<g transform="rotate(-8 240 190)">
+<ellipse cx="240" cy="190" rx="150" ry="42" fill="#5de2c2" fill-opacity=".05" stroke="#5de2c2" stroke-opacity=".35" stroke-dasharray="4 3"/>
+<ellipse cx="240" cy="190" rx="100" ry="28" fill="#5de2c2" fill-opacity=".08" stroke="#5de2c2" stroke-opacity=".5"/>
+<ellipse cx="240" cy="190" rx="50" ry="14" fill="#5de2c2" fill-opacity=".16" stroke="#5de2c2" stroke-opacity=".7"/>
+</g>
+<text x="384" y="242" fill="#5de2c2" opacity=".8">3σ（有限支持の境界 D_i = s）</text>
+<text x="318" y="204" fill="#5de2c2" opacity=".8">1σ / 2σ</text>
+<circle cx="240" cy="190" r="4" fill="#e7f4ef"/>
+<text x="216" y="212" fill="#e7f4ef">中心 c_i</text>
+<line x1="240" y1="190" x2="336" y2="170" stroke="#5de2c2" stroke-width="2" marker-end="url(#arT)"/>
+<text x="332" y="158" fill="#5de2c2">第1軸 × σ_{i,1}</text>
+<line x1="240" y1="190" x2="222" y2="160" stroke="#5de2c2" stroke-width="2" marker-end="url(#arT)"/>
+<text x="128" y="152" fill="#5de2c2">第2軸 × σ_{i,2}</text>
+<line x1="240" y1="190" x2="240" y2="88" stroke="#ff7795" stroke-width="2" marker-end="url(#arN)"/>
+<text x="248" y="94" fill="#ff7795">法線 n_i</text>
+<!-- query point and projection -->
+<circle cx="330" cy="66" r="4" fill="#ffbe5c"/>
+<text x="342" y="62" fill="#ffbe5c">点 x</text>
+<line x1="330" y1="66" x2="310" y2="172" stroke="#ffbe5c" stroke-width="1.2" stroke-dasharray="4 3"/>
+<circle cx="310" cy="172" r="3.5" fill="#ffbe5c"/>
+<text x="300" y="192" fill="#ffbe5c">u_i(x)（接平面への射影）</text>
+<text x="60" y="266" fill="#9cb7ae">u_i: 局所座標 → D_i: σ 正規化距離 → G_i^support = κ_i e^{−D_i²/2}: 支持ゲート</text>
+<!-- right: weight profile plot -->
+<g>
+<line x1="560" y1="220" x2="856" y2="220" stroke="#547068"/>
+<line x1="580" y1="60" x2="580" y2="228" stroke="#547068"/>
+<path d="M580 76 C620 78 640 108 664 152 C684 188 706 212 744 218 L826 219" fill="none" stroke="#5de2c2" stroke-width="2"/>
+<line x1="826" y1="66" x2="826" y2="220" stroke="#ff7795" stroke-width="1.3" stroke-dasharray="4 3"/>
+<text x="798" y="54" fill="#ff7795">D_i = s = 3（打ち切り）</text>
+<text x="560" y="52" fill="#9cb7ae">G_i^support / κ_i</text>
+<text x="846" y="238" fill="#9cb7ae">D_i</text>
+<text x="576" y="238" fill="#9cb7ae">0</text>
+<text x="660" y="238" fill="#9cb7ae">1</text>
+<text x="742" y="238" fill="#9cb7ae">2</text>
+<line x1="662" y1="216" x2="662" y2="224" stroke="#547068"/>
+<line x1="744" y1="216" x2="744" y2="224" stroke="#547068"/>
+<!-- material bar -->
+<rect x="580" y="262" width="60" height="14" fill="#547068"/>
+<rect x="640" y="262" width="140" height="14" fill="#5de2c2" fill-opacity=".75"/>
+<rect x="780" y="262" width="30" height="14" fill="#c98bff" fill-opacity=".85"/>
+<rect x="810" y="262" width="16" height="14" fill="#ffbe5c" fill-opacity=".8"/>
+<text x="580" y="292" fill="#9cb7ae">材料 M_{i,b}: 吸収</text>
+<text x="690" y="292" fill="#5de2c2">鏡面</text>
+<text x="778" y="292" fill="#c98bff">拡散</text>
+<text x="812" y="292" fill="#ffbe5c">透過</text>
+</g>
+</g>
+</svg>
+<figcaption><b>図3: 表面整列 Gaussian の構成要素。</b>左: 1つのスプラット。接平面基底 \(T_i\) の2軸と分散 \(\sigma_{i,1}^2,\sigma_{i,2}^2\) が 1σ/2σ/3σ の同心楕円を定め、点 \(x\) は接平面へ射影されて局所座標 \(u_i(x)\) になる。右上: 正規化距離 \(D_i\) に対する支持ゲート \(G_i^{\mathrm{support}}\)（\(D_i=s=3\) で打ち切り）。右下: 帯域ごとの材料行（エネルギー配分、行和1）。</figcaption>
+</figure>
+
+<h2>4. Soft Hit: 交差の仮想ヒット統合</h2>
+<p>レイ \((o, d)\)（\(\lVert d\rVert=1\)）に対し、全スプラットの接平面との交差を一括計算する:</p>
+$$
+t_i = \frac{n_i\cdot(c_i - o)}{n_i\cdot d},\qquad x_i = o + t_i\, d
+$$
+<p>候補は \(t_i > t_{\min}\)、\(|n_i\cdot d|\ge10^{-6}\)、\(D_i(x_i) < s\) を満たすものに限る。最近傍の有効交差をシード \(i^{*} = \arg\min_i t_i\) とし、シードとの整合度を、支持ゲート \(G_i^{\mathrm{support}}(x_i)\)（§3）に加えて次の3つの Gaussian ゲートで測る:</p>
+$$
+G_i^{\mathrm{depth}} = \exp\!\Big({-\tfrac{(t_i - t_{i^{*}})^2}{2\sigma_t^2}}\Big),\qquad
+G_i^{\mathrm{normal}} = \exp\!\Big({-\tfrac{\psi_i^2}{2\psi_0^2}}\Big),\qquad
+G_i^{\mathrm{cluster}} = \begin{cases}1 & \mathrm{cl}(i)=\mathrm{cl}(i^{*})\\ w_\times & \text{それ以外}\end{cases}
+$$
+<p>法線角 \(\psi_i\) は、スプラット法線の表裏の不定性をシード法線 \(n_{i^{*}}\) に合わせて符号整列してから測る:</p>
+$$
+\tilde n_i = \operatorname{sign}\!\big(n_i\cdot n_{i^{*}}\big)\, n_i,
+\qquad
+\psi_i = \arccos\!\big(\tilde n_i\cdot n_{i^{*}}\big)\ \in\ [0,\ \pi/2]
+$$
+<p>ここで \(\sigma_t = \max(\sigma_{\min},\ c_d\,\bar\sigma_{i^{*}})\) はシードの局所スプラット寸法 \(\bar\sigma_{i^{*}}=\sqrt{(\sigma_{i^{*},1}^2+\sigma_{i^{*},2}^2)/2}\) に比例する深度窓（既定 \(\sigma_{\min}=0.02\) m、\(c_d=0.5\)）、\(\psi_0\) は法線ゲート幅（既定 \(25^\circ\)）、\(w_\times\) はクラスタ跨ぎの重み（既定0）である。</p>
+<p>各ゲートの直感的な意味は次のとおり。<b>\(G^{\mathrm{support}}\)（支持）:</b> そのスプラットは交点を実際に覆っているか — スプラット中心から離れた交差ほど「面がそこに存在する証拠」が弱いので寄与を下げ、信頼度 \(\kappa_i\) の低いスプラットも同様に抑える。<b>\(G^{\mathrm{depth}}\)（深度）:</b> シードとほぼ同じ奥行きの交差か — 同じ面を構成する近傍スプラットだけを残し、レイをさらに進んだ先にある別の面（例: 奥の壁）の交差が混ざるのを防ぐ（図4）。<b>\(G^{\mathrm{normal}}\)（法線）:</b> シードと同じ向きの面か — 部屋の隅では深度窓の中に直交する壁のスプラットも入り得るが、法線のなす角が大きいため統合から外れ、仮想ヒットの法線が角で「なまる」のを防ぐ（図5）。<b>\(G^{\mathrm{cluster}}\)（クラスタ）:</b> シードと同じ面（クラスタ）に属するか — 既定 \(w_\times=0\) では他の面の寄与を完全に遮断する。クラスタ分割が無い・粗いシーンでは法線ゲートが同じ役割の後ろ盾になる。</p>
+<figure>
+<svg viewBox="0 0 900 340" role="img" aria-label="深度ゲートの幾何と重み曲線">
+<defs>
+<marker id="arD" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ffbe5c"/></marker>
+</defs>
+<g font-family="system-ui" font-size="12">
+<!-- left: scene -->
+<line x1="292" y1="192" x2="392" y2="262" stroke="#ffbe5c" stroke-width="14" opacity=".13"/>
+<line x1="292" y1="192" x2="392" y2="262" stroke="#ffbe5c" stroke-width="1" stroke-dasharray="4 3" opacity=".5"/>
+<g stroke="#5de2c2" fill="#5de2c2">
+<ellipse cx="185" cy="222" rx="52" ry="9" fill-opacity=".10" stroke-opacity=".55" transform="rotate(3 185 222)"/>
+<ellipse cx="280" cy="228" rx="52" ry="9" fill-opacity=".22" stroke-opacity=".8" transform="rotate(-2 280 228)"/>
+<ellipse cx="348" cy="231" rx="52" ry="9" fill-opacity=".34" stroke-opacity="1" transform="rotate(2 348 231)"/>
+<ellipse cx="440" cy="236" rx="52" ry="9" fill-opacity=".18" stroke-opacity=".7" transform="rotate(-2 440 236)"/>
+</g>
+<text x="140" y="200" fill="#5de2c2">同じ面の近傍スプラット</text>
+<g stroke="#547068" fill="#547068">
+<ellipse cx="380" cy="312" rx="52" ry="9" fill-opacity=".10" stroke-opacity=".5" transform="rotate(-2 380 312)"/>
+<ellipse cx="470" cy="316" rx="52" ry="9" fill-opacity=".10" stroke-opacity=".5" transform="rotate(2 470 316)"/>
+</g>
+<text x="488" y="298" fill="#547068">奥にある別の面</text>
+<line x1="90" y1="50" x2="345" y2="228" stroke="#ffbe5c" stroke-width="2" marker-end="url(#arD)"/>
+<line x1="345" y1="228" x2="458" y2="307" stroke="#547068" stroke-width="1.2" stroke-dasharray="5 4" opacity=".8"/>
+<text x="66" y="40" fill="#ffbe5c">レイ (o, d)</text>
+<circle cx="322" cy="212" r="3.5" fill="#5de2c2"/>
+<circle cx="348" cy="230" r="4.5" fill="#ffbe5c"/>
+<circle cx="372" cy="247" r="3.5" fill="#5de2c2"/>
+<circle cx="458" cy="307" r="4" fill="#547068"/>
+<text x="470" y="326" fill="#ff7795">窓外: G^depth ≈ 0 → 統合されない</text>
+<line x1="350" y1="236" x2="330" y2="278" stroke="#547068" stroke-width="1"/>
+<text x="200" y="294" fill="#ffbe5c">シード t_{i*} と窓内の交差（±σ_t の帯）</text>
+<circle cx="350" cy="232" r="6" fill="none" stroke="#ff7795" stroke-width="1.6"/>
+<text x="94" y="330" fill="#ff7795">窓内の交差の重み付き平均 → 仮想ヒット x̂（ピンクの輪）</text>
+<!-- right: G^depth(t) plot -->
+<line x1="590" y1="250" x2="866" y2="250" stroke="#547068"/>
+<line x1="612" y1="66" x2="612" y2="258" stroke="#547068"/>
+<path d="M612 244 C640 240 656 200 672 140 C684 96 696 82 706 82 C716 82 728 96 740 140 C756 200 772 240 800 244 L856 248" fill="none" stroke="#ffbe5c" stroke-width="2"/>
+<line x1="706" y1="70" x2="706" y2="252" stroke="#ffbe5c" stroke-width="1.2" stroke-dasharray="4 3" opacity=".8"/>
+<circle cx="694" cy="92" r="3.5" fill="#5de2c2"/>
+<circle cx="706" cy="82" r="4" fill="#ffbe5c"/>
+<circle cx="722" cy="98" r="3.5" fill="#5de2c2"/>
+<circle cx="836" cy="247" r="3.5" fill="#547068"/>
+<text x="820" y="236" fill="#ff7795">✗ 窓外</text>
+<text x="620" y="52" fill="#e7f4ef">G^depth(t) = e^{−(t − t_{i*})² / (2σ_t²)}</text>
+<text x="690" y="272" fill="#ffbe5c">t_{i*}</text>
+<line x1="672" y1="246" x2="672" y2="254" stroke="#547068"/>
+<line x1="740" y1="246" x2="740" y2="254" stroke="#547068"/>
+<text x="656" y="272" fill="#9cb7ae">−σ_t</text>
+<text x="732" y="272" fill="#9cb7ae">+σ_t</text>
+<text x="806" y="272" fill="#9cb7ae">t（レイに沿う距離）</text>
+</g>
+</svg>
+<figcaption><b>図4: 深度ゲート \(G^{\mathrm{depth}}\)。</b>左: レイ上の交差のうち、シード距離 \(t_{i^{*}}\) の近傍（帯 \(\pm\sigma_t\) 程度）にあるものだけが統合され、窓内の交差の重み付き平均が仮想ヒット \(\hat x\) になる。レイをさらに進んだ先にある別の面との交差（灰）は除外される。右: 式との対応 — 横軸はレイに沿う距離 \(t\)、各点が個々のスプラット交差で、曲線 \(e^{-(t-t_{i^{*}})^2/(2\sigma_t^2)}\) の高さがその交差のゲート値。</figcaption>
+</figure>
+<figure>
+<svg viewBox="0 0 900 340" role="img" aria-label="法線ゲートの幾何と重み曲線">
+<defs>
+<marker id="arE" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ffbe5c"/></marker>
+<marker id="arF" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#547068"/></marker>
+</defs>
+<g font-family="system-ui" font-size="12">
+<!-- left: corner scene (floor + perpendicular wall) -->
+<g stroke="#5de2c2" fill="#5de2c2">
+<ellipse cx="170" cy="252" rx="50" ry="9" fill-opacity=".12" stroke-opacity=".6"/>
+<ellipse cx="262" cy="252" rx="50" ry="9" fill-opacity=".26" stroke-opacity=".9"/>
+<ellipse cx="352" cy="252" rx="50" ry="9" fill-opacity=".3" stroke-opacity="1"/>
+</g>
+<g stroke="#c98bff" fill="#c98bff">
+<ellipse cx="408" cy="216" rx="9" ry="42" fill-opacity=".14" stroke-opacity=".7"/>
+<ellipse cx="408" cy="138" rx="9" ry="42" fill-opacity=".14" stroke-opacity=".7"/>
+</g>
+<text x="428" y="120" fill="#c98bff">直交する壁のスプラット</text>
+<text x="120" y="226" fill="#5de2c2">床のスプラット（シードと同じ向き）</text>
+<!-- normals -->
+<g stroke="#547068" stroke-width="1.2">
+<line x1="262" y1="252" x2="262" y2="214" marker-end="url(#arF)"/>
+<line x1="352" y1="252" x2="352" y2="214" marker-end="url(#arF)"/>
+<line x1="408" y1="216" x2="372" y2="216" marker-end="url(#arF)"/>
+<line x1="408" y1="138" x2="372" y2="138" marker-end="url(#arF)"/>
+</g>
+<!-- ray -->
+<line x1="120" y1="60" x2="330" y2="248" stroke="#ffbe5c" stroke-width="2" marker-end="url(#arE)"/>
+<text x="96" y="50" fill="#ffbe5c">レイ (o, d)</text>
+<circle cx="333" cy="250" r="4.5" fill="#ffbe5c"/>
+<line x1="336" y1="256" x2="356" y2="292" stroke="#547068" stroke-width="1"/>
+<text x="330" y="308" fill="#ffbe5c">シード（床上）法線 n_{i*} は上向き</text>
+<!-- angle between seed normal (up) and wall normal (left) -->
+<path d="M352 226 A26 26 0 0 1 378 252" fill="none" stroke="#ff7795" stroke-width="1.4"/>
+<text x="368" y="236" fill="#ff7795">ψ ≈ 90°</text>
+<text x="430" y="176" fill="#ff7795">✗ G^normal ≈ 0 → 統合されない</text>
+<text x="94" y="330" fill="#9cb7ae">深度窓に入り得る隅の壁スプラットも、法線角で除外 → 仮想ヒットの法線 n̂ が角でなまらない</text>
+<!-- right: G^normal(psi) plot -->
+<line x1="590" y1="250" x2="866" y2="250" stroke="#547068"/>
+<line x1="612" y1="66" x2="612" y2="258" stroke="#547068"/>
+<path d="M612 82 C640 84 660 108 684 158 C704 200 726 234 756 244 L856 248" fill="none" stroke="#ff7795" stroke-width="2"/>
+<line x1="680" y1="120" x2="680" y2="252" stroke="#ff7795" stroke-width="1.2" stroke-dasharray="4 3" opacity=".8"/>
+<circle cx="616" cy="82" r="3.5" fill="#5de2c2"/>
+<circle cx="634" cy="86" r="3.5" fill="#5de2c2"/>
+<circle cx="836" cy="247" r="3.5" fill="#c98bff"/>
+<text x="812" y="236" fill="#ff7795">✗ 壁 (90°)</text>
+<text x="620" y="52" fill="#e7f4ef">G^normal(ψ) = e^{−ψ² / (2ψ₀²)}</text>
+<text x="668" y="272" fill="#ff7795">ψ₀ = 25°</text>
+<text x="604" y="272" fill="#9cb7ae">0°</text>
+<text x="790" y="272" fill="#9cb7ae">ψ（法線のなす角）</text>
+</g>
+</svg>
+<figcaption><b>図5: 法線ゲート \(G^{\mathrm{normal}}\)。</b>左: 部屋の隅では、シード（床）の深度窓の中に直交する壁のスプラット交差が入り得るが、符号整列後の法線のなす角が \(\psi\approx90^\circ\) のため統合から除外される（クラスタ分割がある場合は \(G^{\mathrm{cluster}}\) も同じ寄与を遮断する）。右: 式との対応 — 横軸は法線角 \(\psi\)、床の近傍スプラット（\(\psi\approx0\)）はゲート値が高く、壁（\(\psi\approx90^\circ\)）はほぼ0。</figcaption>
+</figure>
+
+<p>統合重み（正規化重み）\(\hat w_i\) と仮想ヒットは</p>
+$$
+\omega_i = G_i^{\mathrm{support}}(x_i)\; G_i^{\mathrm{depth}}\, G_i^{\mathrm{normal}}\, G_i^{\mathrm{cluster}},\qquad
+\hat w_i = \frac{\omega_i}{\sum_j \omega_j}
+$$
+$$
+\hat t = \sum_i \hat w_i\, t_i,\qquad
+\hat x = o + \hat t\, d,\qquad
+\hat n = \operatorname{normalize}\Big(\sum_i \hat w_i\, \tilde n_i\Big),\qquad
+\hat M_b = \sum_i \hat w_i\, M_{i,b}
+$$
+<p>で与える（\(\hat n\) はレイに向くよう反転）。ヒットの確からしさは、カバー率 \(C\)（支持の総量）、深度分散 \(V_t=\sum_i\hat w_i(t_i-\hat t)^2\)、法線の整列度から:</p>
+$$
+C = 1 - \exp\!\Big({-\sum_i \omega_i}\Big),\qquad
+\mathrm{conf} = C\cdot e^{-V_t/(2\sigma_t^2)}\cdot \Big\lVert \sum_i \hat w_i \tilde n_i \Big\rVert
+$$
+<p>とし、\(\mathrm{conf} \ge \mathrm{conf}_{\min}\)（既定 \(10^{-5}\)）で有効ヒットとする。ラフネスは材料値と幾何ばらつき \(V_n=\sum_i\hat w_i\,(1-(\tilde n_i\cdot\hat n)^2)\) の混合 \(0.8\sum_i\hat w_i r_i + 0.2\sqrt{V_n + 0.1\,V_t/\bar\sigma_{i^{*}}^2}\) で与える。</p>
+<p>信頼度 \(\mathrm{conf}\) を成す3因子の直感的な意味（図6）: <b>カバー率 \(C\)</b> は「交点のまわりにスプラット支持がどれだけ積み重なっているか」で、面のすき間や端では \(\Sigma_i\omega_i\) が小さく \(C\approx0\) となり、レイはヒットなし＝面を通り抜ける（スプラット密度に依存する透過はここから生じる。密度・透過率レポート参照）。<b>深度一致度 \(e^{-V_t/(2\sigma_t^2)}\)</b> は「統合した交差が同じ奥行きに揃っているか」で、離れた奥行きの交差を平均してできる「宙に浮いた」ヒットを弾く。<b>法線整列度 \(\lVert\Sigma_i\hat w_i\tilde n_i\rVert\)</b> は「法線の向きが揃っているか」で、向きの割れた寄与を平均した信頼できない法線を弾く。いずれも \([0,1]\) の値で、3つの積が \(\mathrm{conf}_{\min}\) を下回るヒットは棄却される。</p>
+<figure>
+<svg viewBox="0 0 900 250" role="img" aria-label="ヒット信頼度の3因子">
+<defs>
+<marker id="arC" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ffbe5c"/></marker>
+<marker id="arN2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#547068"/></marker>
+<marker id="arP2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff7795"/></marker>
+</defs>
+<g font-family="system-ui" font-size="12">
+<line x1="305" y1="24" x2="305" y2="226" stroke="#26453d"/>
+<line x1="605" y1="24" x2="605" y2="226" stroke="#26453d"/>
+<!-- (a) cover -->
+<text x="24" y="32" fill="#e7f4ef">(a) カバー率 C = 1 − e^{−Σω}</text>
+<g stroke="#5de2c2" fill="#5de2c2">
+<ellipse cx="80" cy="150" rx="46" ry="9" fill-opacity=".18" stroke-opacity=".8"/>
+<ellipse cx="240" cy="150" rx="46" ry="9" fill-opacity=".18" stroke-opacity=".8"/>
+</g>
+<line x1="160" y1="56" x2="160" y2="212" stroke="#ffbe5c" stroke-width="2" marker-end="url(#arC)"/>
+<text x="172" y="146" fill="#ff7795">すき間: Σω 小</text>
+<text x="24" y="234" fill="#9cb7ae">C ≈ 0 → ヒットなし ＝ 面を通り抜ける（透過）</text>
+<!-- (b) depth agreement -->
+<text x="326" y="32" fill="#e7f4ef">(b) 深度一致度 e^{−V_t/(2σ_t²)}</text>
+<g stroke="#5de2c2" fill="#5de2c2">
+<ellipse cx="420" cy="120" rx="44" ry="8" fill-opacity=".14" stroke-opacity=".6" transform="rotate(-3 420 120)"/>
+<ellipse cx="520" cy="196" rx="44" ry="8" fill-opacity=".14" stroke-opacity=".6" transform="rotate(2 520 196)"/>
+</g>
+<line x1="352" y1="52" x2="546" y2="204" stroke="#ffbe5c" stroke-width="2" marker-end="url(#arC)"/>
+<circle cx="436" cy="118" r="3.5" fill="#5de2c2"/>
+<circle cx="530" cy="192" r="3.5" fill="#5de2c2"/>
+<circle cx="483" cy="155" r="5" fill="#ff7795"/>
+<text x="497" y="152" fill="#ff7795">宙に浮いた平均 x̂</text>
+<text x="326" y="234" fill="#9cb7ae">深度がばらつく（V_t 大）→ 減点して棄却</text>
+<!-- (c) normal alignment -->
+<text x="626" y="32" fill="#e7f4ef">(c) 法線整列度 ‖Σŵᵢñᵢ‖</text>
+<g stroke="#5de2c2" fill="#5de2c2">
+<ellipse cx="710" cy="160" rx="44" ry="9" fill-opacity=".16" stroke-opacity=".7" transform="rotate(-28 710 160)"/>
+<ellipse cx="800" cy="160" rx="44" ry="9" fill-opacity=".16" stroke-opacity=".7" transform="rotate(28 800 160)"/>
+</g>
+<line x1="710" y1="160" x2="688" y2="120" stroke="#547068" stroke-width="1.4" marker-end="url(#arN2)"/>
+<line x1="800" y1="160" x2="822" y2="120" stroke="#547068" stroke-width="1.4" marker-end="url(#arN2)"/>
+<line x1="755" y1="160" x2="755" y2="138" stroke="#ff7795" stroke-width="2.4" marker-end="url(#arP2)"/>
+<text x="765" y="132" fill="#ff7795">合成が短い</text>
+<text x="626" y="234" fill="#9cb7ae">法線の向きが割れる → ‖Σŵñ‖ 小 → 減点</text>
+</g>
+</svg>
+<figcaption><b>図6: ヒット信頼度 \(\mathrm{conf}\) の3因子。</b>(a) 支持の総量が小さいすき間・面の端ではカバー率 \(C\approx0\) となりヒットとして成立しない（密度依存の透過）。(b) 離れた奥行きの交差を平均した「宙に浮いた」ヒットは深度分散 \(V_t\) で減点される。(c) 向きの割れた法線の平均は合成ベクトルが短くなり \(\lVert\Sigma\hat w\tilde n\rVert\) で減点される。3因子の積が \(\mathrm{conf}_{\min}=10^{-5}\) 未満なら棄却。</figcaption>
+</figure>
+<h3>自己交差クリップ</h3>
+<p>凸面（円柱・球）ではレイの出発点近傍の自己スプラット支持が偽の遮蔽を生む。出発面のアンカー \(a\)（法線 \(n_a\)、局所寸法 \(\sigma_a\)）に対し、</p>
+$$
+\lVert x_i - a\rVert < s_{\mathrm{clip}}\,\sigma_a
+\quad\text{かつ}\quad
+(x_i - a)\cdot n_a < \tfrac12\,\sigma_a
+$$
+<p>を満たす候補（＝アンカー近傍かつ接平面からほぼ持ち上がらない、自面の支持）を交差候補から除外する（既定 \(s_{\mathrm{clip}}=3\)）。接平面から立ち上がる鋭い凹形状（隅の直交壁など）は第2条件を満たさないため遮蔽として残る。</p>
+<p>直感的には、円柱や球のような<b>凸面は表面が自分から遠ざかる向きに曲がる</b>ため、隣接スプラットの接平面（3σ の有限支持）が出発点のすぐ上に張り出し、面から離れるレイや受音点への接続が「自分自身の面」にヒットしたと誤判定される（細い円柱ではこの偽遮蔽が拡散接続の99%以上を塞いでいた）。クリップは「出発点に近く、かつ接平面からほとんど持ち上がらない」＝自面の続きに相当する候補だけを無視する。一方、部屋の隅の直交壁のような<b>凹の形状は接平面から急に立ち上がる</b>ため第2条件（高さ \(<0.5\sigma_a\)）を満たさず、本物の遮蔽として正しく残る（図7）。</p>
+<figure>
+<svg viewBox="0 0 900 300" role="img" aria-label="自己交差クリップの幾何">
+<defs>
+<marker id="arS" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ffbe5c"/></marker>
+<marker id="arS2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#547068"/></marker>
+</defs>
+<g font-family="system-ui" font-size="12">
+<line x1="450" y1="24" x2="450" y2="276" stroke="#26453d"/>
+<!-- (a) convex pillar -->
+<text x="24" y="32" fill="#e7f4ef">(a) 凸面（円柱・球）: クリップする</text>
+<circle cx="200" cy="195" r="85" fill="#12241f" stroke="#26453d" stroke-width="2"/>
+<!-- neighbour splats (tangent segments) and their extended finite support -->
+<g stroke="#5de2c2">
+<line x1="112" y1="103" x2="168" y2="159" stroke-width="3" opacity=".9"/>
+<line x1="232" y1="159" x2="288" y2="103" stroke-width="3" opacity=".9"/>
+<line x1="168" y1="159" x2="262" y2="65" stroke-width="1" stroke-dasharray="4 3" opacity=".55"/>
+<line x1="232" y1="159" x2="138" y2="65" stroke-width="1" stroke-dasharray="4 3" opacity=".55"/>
+<line x1="156" y1="110" x2="244" y2="110" stroke-width="3" opacity=".9"/>
+</g>
+<text x="60" y="86" fill="#5de2c2">隣接スプラットの接平面（3σ 支持の張り出し）</text>
+<!-- anchor and departing ray -->
+<circle cx="200" cy="110" r="4.5" fill="#ffbe5c"/>
+<text x="206" y="130" fill="#ffbe5c">出発点 a</text>
+<line x1="200" y1="110" x2="320" y2="40" stroke="#ffbe5c" stroke-width="2" marker-end="url(#arS)"/>
+<circle cx="232" cy="91" r="5" fill="none" stroke="#ff7795" stroke-width="1.6"/>
+<text x="244" y="88" fill="#ff7795">偽の自己遮蔽 → クリップで無視</text>
+<!-- clip region -->
+<rect x="140" y="96" width="120" height="18" rx="6" fill="#ffbe5c" fill-opacity=".12" stroke="#ffbe5c" stroke-opacity=".5" stroke-dasharray="3 3"/>
+<text x="24" y="260" fill="#9cb7ae">クリップ領域: ‖x − a‖ &lt; 3σ_a かつ 接平面からの高さ &lt; 0.5σ_a</text>
+<text x="24" y="282" fill="#9cb7ae">（凸面は自分から遠ざかる向きに曲がる → 近傍候補は低いまま ＝ 自面の続き）</text>
+<!-- (b) concave corner -->
+<text x="486" y="32" fill="#e7f4ef">(b) 凹の隅（直交壁）: クリップしない</text>
+<g stroke="#5de2c2" fill="#5de2c2">
+<ellipse cx="590" cy="216" rx="48" ry="9" fill-opacity=".16" stroke-opacity=".7"/>
+<ellipse cx="686" cy="216" rx="48" ry="9" fill-opacity=".16" stroke-opacity=".7"/>
+<ellipse cx="780" cy="170" rx="9" ry="46" fill-opacity=".16" stroke-opacity=".7"/>
+<ellipse cx="780" cy="92" rx="9" ry="46" fill-opacity=".16" stroke-opacity=".7"/>
+</g>
+<text x="700" y="252" fill="#5de2c2">床（出発面）</text>
+<text x="800" y="120" fill="#5de2c2">壁</text>
+<circle cx="640" cy="212" r="4.5" fill="#ffbe5c"/>
+<text x="600" y="238" fill="#ffbe5c">出発点 a</text>
+<line x1="640" y1="212" x2="792" y2="84" stroke="#ffbe5c" stroke-width="2" marker-end="url(#arS)"/>
+<circle cx="774" cy="99" r="5" fill="none" stroke="#5de2c2" stroke-width="1.8"/>
+<text x="640" y="66" fill="#5de2c2">壁は接平面から立ち上がる（高さ &gt; 0.5σ_a）</text>
+<text x="486" y="282" fill="#9cb7ae">→ クリップ条件を満たさず、本物の遮蔽として残る</text>
+</g>
+</svg>
+<figcaption><b>図7: 自己交差クリップ。</b>(a) 凸面では隣接スプラットの接平面の有限支持が出発点 \(a\) のすぐ上に張り出し、面から離れる接続が自分自身にヒットしたと誤判定される。「\(a\) に近く、かつ接平面からほとんど持ち上がらない」候補だけをクリップ領域として無視する。(b) 部屋の隅の直交壁は接平面から急に立ち上がるため高さ条件を満たさず、正しく遮蔽として残る。</figcaption>
+</figure>
+
+
+<h2>5. クラスタ平面と鏡像法による鏡面経路</h2>
+<p>鏡面反射は面単位のクラスタ \(j\) を信頼度加重で1枚の代表平面に集約して扱う:</p>
+$$
+p_j = \frac{\sum_{i\in j}\kappa_i c_i}{\sum_{i\in j}\kappa_i},\qquad
+n_j = \operatorname{normalize}\Big(\sum_{i\in j}\kappa_i \tilde n_i\Big),\qquad
+M_j = \frac{\sum_{i\in j}\kappa_i M_i}{\sum_{i\in j}\kappa_i}
+$$
+<p>音源 \(x_s\) から反射次数 \(k\) の平面列 \((j_1,\dots,j_k)\)（隣接重複なし）に対する鏡像を逐次生成し、受音点 \(x_r\) から逆追跡する:</p>
+$$
+x_s^{(m)} = x_s^{(m-1)} - 2\big((x_s^{(m-1)} - p_{j_m})\cdot n_{j_m}\big)\, n_{j_m},
+\qquad x_s^{(0)} = x_s
+$$
+<figure>
+<svg viewBox="0 0 900 310" role="img" aria-label="鏡面反射1回の幾何">
+<defs>
+<marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ffbe5c"/></marker>
+</defs>
+<g font-family="system-ui" font-size="12">
+<!-- room -->
+<rect x="80" y="40" width="400" height="220" fill="none" stroke="#26453d" stroke-width="2"/>
+<!-- splats along right wall to show cluster aggregation -->
+<g stroke="#5de2c2" fill="#5de2c2">
+<ellipse cx="480" cy="80" rx="7" ry="24" fill-opacity=".12" stroke-opacity=".5"/>
+<ellipse cx="480" cy="125" rx="7" ry="24" fill-opacity=".12" stroke-opacity=".5"/>
+<ellipse cx="480" cy="170" rx="7" ry="24" fill-opacity=".12" stroke-opacity=".5"/>
+<ellipse cx="480" cy="215" rx="7" ry="24" fill-opacity=".12" stroke-opacity=".5"/>
+</g>
+<text x="492" y="252" fill="#5de2c2" opacity=".9">クラスタ平面 (p_j, n_j)</text>
+<!-- source, receiver -->
+<circle cx="160" cy="200" r="6" fill="#ffbe5c"/><text x="146" y="224" fill="#ffbe5c">音源 x_s</text>
+<circle cx="430" cy="90" r="6" fill="#5de2c2"/><text x="404" y="76" fill="#5de2c2">受音点 x_r</text>
+<!-- mirror image -->
+<circle cx="800" cy="200" r="6" fill="#ffbe5c" fill-opacity=".45" stroke="#ffbe5c" stroke-dasharray="3 2"/>
+<text x="770" y="226" fill="#ffbe5c" opacity=".8">鏡像 x_s⁽¹⁾</text>
+<line x1="480" y1="40" x2="480" y2="260" stroke="#5de2c2" stroke-width="1" opacity=".35"/>
+<!-- straight line image->receiver (backtrace) -->
+<line x1="800" y1="200" x2="430" y2="90" stroke="#9cb7ae" stroke-width="1.2" stroke-dasharray="5 4" opacity=".8"/>
+<text x="600" y="132" fill="#9cb7ae">逆追跡: u ∈ (0,1)</text>
+<!-- reflection point -->
+<circle cx="480" cy="105" r="4.5" fill="#ff7795"/>
+<text x="496" y="100" fill="#ff7795">反射点 h₁（支持・カバー項を検証）</text>
+<!-- actual path -->
+<path d="M160 200 L480 105" stroke="#ffbe5c" stroke-width="2" fill="none" marker-end="url(#ar3)"/>
+<path d="M480 105 L430 90" stroke="#ffbe5c" stroke-width="2" fill="none" marker-end="url(#ar3)"/>
+<!-- occluded candidate: pillar sits on the ceiling-bounce path -->
+<circle cx="238" cy="101" r="18" fill="#12241f" stroke="#547068"/>
+<text x="180" y="140" fill="#547068">遮蔽物</text>
+<path d="M160 200 L285 40" stroke="#547068" stroke-width="1.4" stroke-dasharray="4 3" opacity=".8"/>
+<path d="M285 40 L430 90" stroke="#547068" stroke-width="1.4" stroke-dasharray="4 3" opacity=".35"/>
+<text x="250" y="86" fill="#ff7795" font-size="15">✗</text>
+<text x="96" y="290" fill="#9cb7ae">1回の反射 ＝ 鏡像1個と直線1本に置き換わる: 交点 h₁ で u∈(0,1)・Gaussian 支持・区間遮蔽を検証。</text>
+</g>
+</svg>
+<figcaption><b>図8: 鏡面反射（1次）。</b>1回の鏡面反射は「音源を平面で鏡映した鏡像 \(x_s^{(1)}\) と受音点を結ぶ直線」に置き換わり、その直線が代表平面を横切る点が反射点 \(h_1\) になる。反射点の Gaussian 支持（カバー項）と全区間の遮蔽を Soft Hit で検証し、天井経由の候補（灰）は遮蔽物で棄却される。</figcaption>
+</figure>
+
+<p>各逆追跡ステップの交点パラメータ \(u\in(0,1)\) が全段で成立する列だけが幾何的に有効となる。クラスタ数 \(K\) に対し候補列は \(K(K-1)^{k-1}\) 本あり、通し番号から各列を添字計算だけで直接復元する一括列挙（<code>plane_sequences</code>）で生成し、まず上式の鏡像・逆追跡を全列一括で行う安価な事前足切り（\(u\in(0,1)\) 判定のみ）にかける。生き残った列のみ、以下の完全検証を行う（既定の scan-faithful モード＝有限支持と遮蔽を全区間で確認する設定）:</p>
+$$
+\max_{i\in j_m} G_i^{\mathrm{support}}(h_m) \;\ge\; e^{-s^2/2}
+\quad(\text{各反射点 } h_m \text{ が有限 Gaussian 支持の上にあること})
+$$
+<figure>
+<svg viewBox="0 0 900 400" role="img" aria-label="複数回反射の鏡像法連鎖">
+<defs>
+<marker id="arM" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ffbe5c"/></marker>
+</defs>
+<g font-family="system-ui" font-size="12">
+<!-- room -->
+<rect x="80" y="100" width="400" height="190" fill="none" stroke="#26453d" stroke-width="2"/>
+<line x1="80" y1="290" x2="480" y2="290" stroke="#5de2c2" stroke-width="1.6" opacity=".5"/>
+<line x1="480" y1="100" x2="480" y2="290" stroke="#5de2c2" stroke-width="1.6" opacity=".5"/>
+<text x="96" y="282" fill="#5de2c2" opacity=".9">j₁ = 床</text>
+<text x="430" y="122" fill="#5de2c2" opacity=".9">j₂ = 右壁</text>
+<!-- source / receiver -->
+<circle cx="150" cy="250" r="6" fill="#ffbe5c"/><text x="96" y="246" fill="#ffbe5c">音源 x_s</text>
+<circle cx="280" cy="140" r="6" fill="#5de2c2"/><text x="230" y="128" fill="#5de2c2">受音点 x_r</text>
+<!-- mirror construction (dotted) -->
+<line x1="150" y1="250" x2="150" y2="330" stroke="#ffbe5c" stroke-width="1" stroke-dasharray="2 3" opacity=".5"/>
+<line x1="150" y1="330" x2="810" y2="330" stroke="#ffbe5c" stroke-width="1" stroke-dasharray="2 3" opacity=".35"/>
+<circle cx="150" cy="330" r="6" fill="#ffbe5c" fill-opacity=".4" stroke="#ffbe5c" stroke-dasharray="3 2"/>
+<text x="166" y="336" fill="#ffbe5c" opacity=".85">鏡像 x_s⁽¹⁾（床 j₁ で鏡映）</text>
+<circle cx="810" cy="330" r="6" fill="#ffbe5c" fill-opacity=".25" stroke="#ffbe5c" stroke-dasharray="3 2"/>
+<text x="620" y="356" fill="#ffbe5c" opacity=".85">鏡像の鏡像 x_s⁽²⁾（さらに右壁 j₂ で鏡映）</text>
+<!-- backtrace lines -->
+<line x1="280" y1="140" x2="810" y2="330" stroke="#9cb7ae" stroke-width="1.2" stroke-dasharray="5 4" opacity=".75"/>
+<line x1="480" y1="212" x2="150" y2="330" stroke="#9cb7ae" stroke-width="1.2" stroke-dasharray="5 4" opacity=".75"/>
+<text x="586" y="216" fill="#9cb7ae">① x_r → x_s⁽²⁾ の直線 → h₂</text>
+<text x="96" y="366" fill="#9cb7ae">② h₂ → x_s⁽¹⁾ の直線 → h₁</text>
+<!-- reflection points -->
+<circle cx="480" cy="212" r="4.5" fill="#ff7795"/><text x="492" y="208" fill="#ff7795">h₂</text>
+<circle cx="262" cy="290" r="4.5" fill="#ff7795"/><text x="252" y="308" fill="#ff7795">h₁</text>
+<!-- actual path -->
+<path d="M150 250 L262 290" stroke="#ffbe5c" stroke-width="2" fill="none" marker-end="url(#arM)"/>
+<path d="M262 290 L480 212" stroke="#ffbe5c" stroke-width="2" fill="none" marker-end="url(#arM)"/>
+<path d="M480 212 L280 140" stroke="#ffbe5c" stroke-width="2" fill="none" marker-end="url(#arM)"/>
+<text x="540" y="60" fill="#e7f4ef">k 次反射 ＝ 鏡像の連鎖 x_s⁽¹⁾ → … → x_s⁽ᵏ⁾</text>
+<text x="540" y="82" fill="#9cb7ae">逆追跡は受音点側から m = k → 1 の順に行い、</text>
+<text x="540" y="100" fill="#9cb7ae">各段で u ∈ (0,1) を確認しながら h_k, …, h₁ を得る。</text>
+<text x="80" y="388" fill="#9cb7ae">候補の平面列 (j₁,…,j_k) は K(K−1)^{k−1} 本を一括列挙 → 事前足切り（u∈(0,1) のみ）→ 生存列だけ支持＋遮蔽を完全検証。</text>
+</g>
+</svg>
+<figcaption><b>図9: 複数回反射（鏡像法の連鎖、k=2 の例）。</b>平面列 \((j_1,\dots,j_k)\) に沿って鏡像を繰り返し生成し（床で \(x_s^{(1)}\)、さらに右壁で \(x_s^{(2)}\)）、受音点から逆順に直線を引いて反射点 \(h_k,\dots,h_1\) を得る。経路は \(x_s\to h_1\to h_2\to x_r\) で、ゲインは反射ごとの \(\sqrt{M_{j_m,b,\mathrm{spec}}}\)、経路全長の \(e^{-\alpha L}/(4\pi L)\)、各反射点のカバー項 \((1-e^{-S_m})\) の積になる（本文の式）。</figcaption>
+</figure>
+
+<p>さらに全区間 \((x_r\!\to\!h_k\!\to\!\dots\!\to\!h_1\!\to\!x_s)\) について Soft Hit による遮蔽判定（§4 の自己交差クリップを両端点に適用）を通す。帯域 \(b\) のゲインは</p>
+$$
+g_b \;=\; \frac{e^{-\alpha L}}{4\pi L}\;\prod_{m=1}^{k}\sqrt{M_{j_m,b,\mathrm{spec}}}\;\prod_{m=1}^{k}\big(1 - e^{-S_m}\big),
+\qquad S_m = \sum_{i\in j_m} G_i^{\mathrm{support}}(h_m)
+$$
+<p>で与える（\(L\): 経路全長、\(\alpha\): 空気吸収、直接音は \(k=0\) で \(g_b = e^{-\alpha L}/(4\pi L)\)）。ここで \(M_{j_m,b,\mathrm{spec}}\) は、\(m\) 番目の反射面である代表平面 \(j_m\) の統合材料 \(M_{j_m}\)（本節冒頭の式）の帯域 \(b\) 行から取り出した<b>鏡面成分</b>（エネルギー配分 [吸収, 鏡面, 拡散, 透過] の第2成分）である。材料はエネルギー配分なので、振幅ゲインへの寄与はその平方根 \(\sqrt{M_{j_m,b,\mathrm{spec}}}\) になる。最後の積が Soft Hit 固有の<b>カバー項</b>で、支持が薄い場所（すき間・面の端）の反射を連続的に減衰させる。<code>reflection_model="signed"</code> では振幅を \((-1)^k\) 倍し、AcoustiX の反射毎の場の反転を再現する。次数上限は10（列挙コストが \(K(K-1)^{k-1}\) で増えるため、実運用は部屋別に3〜10次）。</p>
+
+
+<h2>6. 確率的散乱レイによる拡散経路</h2>
+<p>拡散反射（<code>diffuse_enabled=True</code>）は、音源から一様分布でレイを \(N_{\mathrm{ray}}\) 本発射し（シード固定・CPU生成で CPU/CUDA 同一）、各バウンスで受音点へ Lambert 接続（拡散面の余弦則に従って受音点へ直接寄与を送る決定的な接続）を行う。帯域エネルギーの初期値と伝搬は</p>
+$$
+E_b^{(0)} = \frac{1}{4\pi N_{\mathrm{ray}}},\qquad
+E_b \leftarrow E_b\, e^{-2\alpha\,\Delta}
+\quad(\Delta:\ \text{バウンス間距離})
+$$
+<p>で与える。ここで記号 \(\leftarrow\) は<b>逐次更新（代入）</b>を表す: レイが1バウンス進むたびに、左辺の状態変数（レイが運ぶ帯域エネルギー \(E_b\)）を右辺の値で置き換える、という意味であり、等式ではない。\(\alpha\) は §5 の鏡面ゲインと同じ<b>空気吸収係数</b>（振幅基準、単位 1/m）である。散乱レイでは振幅ではなくその2乗であるエネルギーを伝搬させるため、振幅減衰 \(e^{-\alpha\Delta}\) の2乗として減衰指数が \(2\alpha\) になる（初期値 \(1/(4\pi N_{\mathrm{ray}})\) も、直接音の振幅規約 \(1/(4\pi r)\) をエネルギーに直した \(1/(4\pi)\) をレイ数で等分したもの）。バウンス \(m\) の仮想ヒット（Soft Hit、材料 \(\hat M\)）から受音点への「拡散レイン」寄与は</p>
+$$
+E_b^{\mathrm{recv}} \;=\; E_b\; \hat M_{b,\mathrm{diff}}\; \frac{\cos\theta_r}{\pi\, r_{\mathrm{recv}}^2}\; e^{-2\alpha\, r_{\mathrm{recv}}},
+\qquad
+g_b^{\mathrm{diff}} = \sqrt{E_b^{\mathrm{recv}}}
+$$
+<p>（\(\theta_r\): ヒット法線と受音方向のなす角、\(r_{\mathrm{recv}}\): ヒット→受音点距離。\(\cos\theta_r>0\)、エネルギー下限超過、区間非遮蔽のときのみ記録）。\(\hat M_{b,\mathrm{diff}}\) と \(\hat M_{b,\mathrm{spec}}\) は、そのバウンスの Soft Hit が統合した材料 \(\hat M\)（§4 の \(\hat M_b=\Sigma_i\hat w_i M_{i,b}\)）の帯域 \(b\) 行における<b>拡散成分・鏡面成分</b>（エネルギー配分の第3・第2成分）である。受音点への拡散レインに乗るのは拡散成分だけで、レイの継続には吸収・透過で失われない反射エネルギー全体（鏡面＋拡散）\(E_b \leftarrow E_b(\hat M_{b,\mathrm{spec}} + \hat M_{b,\mathrm{diff}})\) が乗る（\(\leftarrow\) は上と同じく逐次更新）。次方向は帯域平均の拡散比率</p>
+$$
+q \;=\; \frac{\bar M_{\mathrm{diff}}}{\bar M_{\mathrm{spec}} + \bar M_{\mathrm{diff}}}
+$$
+<p>を確率として、鏡面方向（確率 \(1-q\)）または法線まわりの余弦分布サンプル（確率 \(q\)）を選ぶ。最大バウンス数（既定4）またはエネルギー下限で打ち切る。鏡像法は純鏡面連鎖のみを、散乱レイの寄与は必ず最終段が拡散接続の連鎖のみを数えるため、<b>両者は二重計上しない</b>。位相の符号は、直接音と低次鏡面（\(k<4\)）は常に正、高次鏡面と拡散経路は設定に応じてシード固定の ±1 ランダム化を適用する（既定: 拡散のみ有効）。</p>
+<figure>
+<svg viewBox="0 0 900 310" role="img" aria-label="散乱レイの幾何">
+<defs>
+<marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c98bff"/></marker>
+<marker id="ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#547068"/></marker>
+</defs>
+<g font-family="system-ui" font-size="12">
+<rect x="80" y="40" width="480" height="220" fill="none" stroke="#26453d" stroke-width="2"/>
+<!-- source and fan -->
+<circle cx="170" cy="215" r="6" fill="#ffbe5c"/><text x="152" y="240" fill="#ffbe5c">音源 x_s</text>
+<g stroke="#547068" stroke-width="1" opacity=".55">
+<line x1="170" y1="215" x2="235" y2="42" marker-end="url(#ar5)"/>
+<line x1="170" y1="215" x2="330" y2="60" marker-end="url(#ar5)"/>
+<line x1="170" y1="215" x2="100" y2="90" marker-end="url(#ar5)"/>
+<line x1="170" y1="215" x2="330" y2="258" marker-end="url(#ar5)"/>
+</g>
+<text x="96" y="70" fill="#547068">一様 N_ray 本</text>
+<!-- highlighted ray: two bounces -->
+<path d="M170 215 L560 150" stroke="#c98bff" stroke-width="2" fill="none" marker-end="url(#ar4)"/>
+<circle cx="560" cy="150" r="4.5" fill="#c98bff"/>
+<text x="572" y="144" fill="#c98bff">H₁（Soft Hit）</text>
+<path d="M560 150 L400 260" stroke="#c98bff" stroke-width="2" fill="none" marker-end="url(#ar4)"/>
+<circle cx="400" cy="260" r="4.5" fill="#c98bff"/>
+<text x="384" y="284" fill="#c98bff">H₂</text>
+<!-- cosine lobe at H2 (floor bounce) -->
+<path d="M362 260 A38 30 0 0 1 438 260 Z" fill="#c98bff" fill-opacity=".10" stroke="#c98bff" stroke-opacity=".45" stroke-dasharray="3 3"/>
+<text x="446" y="252" fill="#c98bff" opacity=".85">継続: 鏡面 (1−q) / cos分布 (q)</text>
+<!-- receiver -->
+<circle cx="380" cy="90" r="6" fill="#5de2c2"/><text x="352" y="76" fill="#5de2c2">受音点 x_r</text>
+<!-- rain connections -->
+<line x1="560" y1="150" x2="386" y2="94" stroke="#c98bff" stroke-width="1.3" stroke-dasharray="5 4" opacity=".85"/>
+<line x1="400" y1="260" x2="382" y2="98" stroke="#c98bff" stroke-width="1.3" stroke-dasharray="5 4" opacity=".85"/>
+<text x="430" y="180" fill="#c98bff" opacity=".9">Lambert接続 M̂_diff·cosθ_r/(π r²)</text>
+<text x="590" y="234" fill="#9cb7ae">各バウンスで遮蔽検証＋</text>
+<text x="590" y="252" fill="#9cb7ae">自己交差クリップ（§4）。</text>
+<text x="590" y="276" fill="#9cb7ae">帯域ゲイン g = √E^recv。</text>
+<text x="96" y="292" fill="#9cb7ae">鏡像法（純鏡面）と散乱レイ（末端が拡散接続）は互いに素な経路集合 → 二重計上なし。</text>
+</g>
+</svg>
+<figcaption><b>図10: 確率的散乱レイ。</b>各バウンスの仮想ヒットから受音点へ Lambert 接続（破線）でエネルギーを送り、レイは鏡面方向か余弦分布方向で継続する。</figcaption>
+</figure>
+
+<h2>7. RIR の周波数領域合成</h2>
+<p>§5（鏡面）と §6（拡散）で得た全経路をひとつの経路集合 \(\{(L_p,\ k_p,\ \tau_p,\ g_{p,b},\ \hat d_p,\ \varsigma_p)\}\) にまとめる。各記号を改めて説明する:</p>
+<p>
+・\(L_p\): 経路 \(p\) の全長 [m]（音源 → 反射点列 → 受音点の区間長の合計。§5・§6 で確定）<br>
+・\(k_p\): 反射（バウンス）回数。直接音は \(k_p=0\)、拡散経路は最終 Lambert 接続までのバウンス数<br>
+・\(\tau_p = L_p/c\): 到達時刻 [s]（\(c=343\) m/s）<br>
+・\(g_{p,b}\): 帯域 \(b\) の振幅ゲイン。鏡面経路は §5 の \(g_b\)、拡散経路は §6 の \(g_b^{\mathrm{diff}}\)<br>
+・\(\hat d_p\): 到来方向（経路が受音点へ入射する向きの単位ベクトル。多チャンネル合成で使用）<br>
+・\(\varsigma_p\in\{\pm1\}\): 符号（§6 のランダム化ポリシー。直接音・低次鏡面は常に \(+1\)）
+</p>
+<p>モノラルの RIR はこれらを一括の周波数領域合成で得る:</p>
+$$
+y(t) \;=\; \mathcal F^{-1}\!\Big[\, E(f)\, \sum_{p} \varsigma_p\,\tilde g_p(f)\, D_p(f) \,\Big](t)
+$$
+<p>\(\tilde g_p(f)\) は帯域ゲイン \(g_{p,b}\)（中心周波数 125〜4000 Hz の6帯域）の周波数線形補間、\(E(f)\) は励振カーネル（既定は平坦、AcoustiX 比較では同一の低域 sinc テンプレート）、\(D_p(f)\) は到達時刻 \(\tau_p\) の遅延応答である。各段の役割は図11を参照。遅延応答は Fractional Delay フィルタとして切り替え可能:</p>
+$$
+D_p(f) = \begin{cases}
+e^{-2\pi\mathrm{i} f \tau_p} & \text{ideal（厳密位相）}\\[2pt]
+\big(\text{2タップ線形 / 5次 Lagrange / 81タップ Hann窓 sinc}\big)\text{ のFIR周波数応答} & \text{linear / lagrange / windowed-sinc（既定）}\\[2pt]
+e^{-2\pi\mathrm{i} f \tau_p}\cdot \tfrac12\big(1 + e^{2\pi\mathrm{i}\phi_p}\big) & \text{acoustix（実部化に伴う} |\cos\pi\phi_p| \text{減衰、} \phi_p\text{: 遅延の小数部）}
+\end{cases}
+$$
+<figure>
+<svg viewBox="0 0 900 500" role="img" aria-label="RIR周波数領域合成の流れ">
+<defs>
+<marker id="arQ" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#547068"/></marker>
+</defs>
+<g font-family="system-ui" font-size="12">
+<!-- (a) band interpolation -->
+<text x="24" y="34" fill="#e7f4ef">(a) 帯域ゲイン g_&#123;p,b&#125;（6点）→ 線形補間 g̃_p(f)</text>
+<line x1="60" y1="196" x2="416" y2="196" stroke="#547068"/>
+<line x1="60" y1="52" x2="60" y2="200" stroke="#547068"/>
+<text x="30" y="60" fill="#9cb7ae">|g|</text>
+<path d="M90.0 84.0 L140.0 90.0 L195.0 102.0 L255.0 120.0 L320.0 144.0 L390.0 168.0" fill="none" stroke="#5de2c2" stroke-width="1.6" opacity="1"/>
+<circle cx="90" cy="84" r="4" fill="#5de2c2"/><circle cx="140" cy="90" r="4" fill="#5de2c2"/>
+<circle cx="195" cy="102" r="4" fill="#5de2c2"/><circle cx="255" cy="120" r="4" fill="#5de2c2"/>
+<circle cx="320" cy="144" r="4" fill="#5de2c2"/><circle cx="390" cy="168" r="4" fill="#5de2c2"/>
+<text x="82" y="214" fill="#9cb7ae">125</text><text x="132" y="214" fill="#9cb7ae">250</text>
+<text x="187" y="214" fill="#9cb7ae">500</text><text x="250" y="214" fill="#9cb7ae">1k</text>
+<text x="314" y="214" fill="#9cb7ae">2k</text><text x="384" y="214" fill="#9cb7ae">4k</text>
+<text x="398" y="192" fill="#9cb7ae">f</text>
+<!-- x between panels -->
+<text x="444" y="128" fill="#e7f4ef" font-size="20">×</text>
+<!-- (b) delay responses -->
+<text x="482" y="34" fill="#e7f4ef">(b) 遅延応答 D_p(f) = e^&#123;−2πifτ_p&#125;（実部）</text>
+<line x1="500" y1="196" x2="866" y2="196" stroke="#547068"/>
+<path d="M500.0 78.0 L505.0 79.3 L510.0 83.2 L515.0 89.4 L520.0 97.5 L525.0 107.0 L530.0 117.4 L535.0 127.9 L540.0 137.9 L545.0 146.8 L550.0 154.0 L555.0 159.1 L560.0 161.7 L565.0 161.7 L570.0 159.1 L575.0 154.0 L580.0 146.8 L585.0 137.9 L590.0 127.9 L595.0 117.4 L600.0 107.0 L605.0 97.5 L610.0 89.4 L615.0 83.2 L620.0 79.3 L625.0 78.0 L630.0 79.3 L635.0 83.2 L640.0 89.4 L645.0 97.5 L650.0 107.0 L655.0 117.4 L660.0 127.9 L665.0 137.9 L670.0 146.8 L675.0 154.0 L680.0 159.1 L685.0 161.7 L690.0 161.7 L695.0 159.1 L700.0 154.0 L705.0 146.8 L710.0 137.9 L715.0 127.9 L720.0 117.4 L725.0 107.0 L730.0 97.5 L735.0 89.4 L740.0 83.2 L745.0 79.3 L750.0 78.0 L755.0 79.3 L760.0 83.2 L765.0 89.4 L770.0 97.5 L775.0 107.0 L780.0 117.4 L785.0 127.9 L790.0 137.9 L795.0 146.8 L800.0 154.0 L805.0 159.1 L810.0 161.7 L815.0 161.7 L820.0 159.1 L825.0 154.0 L830.0 146.8 L835.0 137.9 L840.0 127.9 L845.0 117.4 L850.0 107.0 L855.0 97.5 L860.0 89.4" fill="none" stroke="#ffbe5c" stroke-width="1.8" opacity="1"/>
+<path d="M500.0 94.0 L503.0 96.3 L506.0 103.0 L509.0 112.7 L512.0 123.7 L515.0 134.1 L518.0 141.9 L521.0 145.7 L524.0 144.9 L527.0 139.6 L530.0 130.8 L533.0 120.0 L536.0 109.2 L539.0 100.4 L542.0 95.1 L545.0 94.3 L548.0 98.1 L551.0 105.9 L554.0 116.3 L557.0 127.3 L560.0 137.0 L563.0 143.7 L566.0 146.0 L569.0 143.7 L572.0 137.0 L575.0 127.3 L578.0 116.3 L581.0 105.9 L584.0 98.1 L587.0 94.3 L590.0 95.1 L593.0 100.4 L596.0 109.2 L599.0 120.0 L602.0 130.8 L605.0 139.6 L608.0 144.9 L611.0 145.7 L614.0 141.9 L617.0 134.1 L620.0 123.7 L623.0 112.7 L626.0 103.0 L629.0 96.3 L632.0 94.0 L635.0 96.3 L638.0 103.0 L641.0 112.7 L644.0 123.7 L647.0 134.1 L650.0 141.9 L653.0 145.7 L656.0 144.9 L659.0 139.6 L662.0 130.8 L665.0 120.0 L668.0 109.2 L671.0 100.4 L674.0 95.1 L677.0 94.3 L680.0 98.1 L683.0 105.9 L686.0 116.3 L689.0 127.3 L692.0 137.0 L695.0 143.7 L698.0 146.0 L701.0 143.7 L704.0 137.0 L707.0 127.3 L710.0 116.3 L713.0 105.9 L716.0 98.1 L719.0 94.3 L722.0 95.1 L725.0 100.4 L728.0 109.2 L731.0 120.0 L734.0 130.8 L737.0 139.6 L740.0 144.9 L743.0 145.7 L746.0 141.9 L749.0 134.1 L752.0 123.7 L755.0 112.7 L758.0 103.0 L761.0 96.3 L764.0 94.0 L767.0 96.3 L770.0 103.0 L773.0 112.7 L776.0 123.7 L779.0 134.1 L782.0 141.9 L785.0 145.7 L788.0 144.9 L791.0 139.6 L794.0 130.8 L797.0 120.0 L800.0 109.2 L803.0 100.4 L806.0 95.1 L809.0 94.3 L812.0 98.1 L815.0 105.9 L818.0 116.3 L821.0 127.3 L824.0 137.0 L827.0 143.7 L830.0 146.0 L833.0 143.7 L836.0 137.0 L839.0 127.3 L842.0 116.3 L845.0 105.9 L848.0 98.1 L851.0 94.3 L854.0 95.1 L857.0 100.4 L860.0 109.2" fill="none" stroke="#c98bff" stroke-width="1.2" opacity="0.85"/>
+<text x="500" y="214" fill="#ffbe5c">短い経路（小さい τ_p）: ゆっくり振動</text>
+<text x="500" y="232" fill="#c98bff">長い経路（大きい τ_p）: 速く振動（位相勾配 ∝ τ_p）</text>
+<text x="850" y="192" fill="#9cb7ae">f</text>
+<!-- flow arrows into (c) -->
+<line x1="238" y1="238" x2="238" y2="266" stroke="#547068" stroke-width="1.4" marker-end="url(#arQ)"/>
+<text x="252" y="258" fill="#9cb7ae">経路ごとに (a)×(b) を掛け、全経路 p で加算（符号 ς_p 付き）</text>
+<!-- (c) summed spectrum x excitation -->
+<text x="24" y="292" fill="#e7f4ef">(c) 合計スペクトル Σ_p ς_p g̃_p(f) D_p(f) × 励振 E(f)</text>
+<line x1="60" y1="450" x2="416" y2="450" stroke="#547068"/>
+<line x1="60" y1="304" x2="60" y2="454" stroke="#547068"/>
+<path d="M60.0 308.0 L66.0 313.5 L72.0 318.8 L78.0 323.8 L84.0 328.7 L90.0 333.4 L96.0 337.9 L102.0 342.2 L108.0 346.3 L114.0 350.3 L120.0 354.2 L126.0 357.8 L132.0 361.4 L138.0 364.8 L144.0 368.0 L150.0 371.2 L156.0 374.2 L162.0 377.1 L168.0 379.9 L174.0 382.5 L180.0 385.1 L186.0 387.6 L192.0 389.9 L198.0 392.2 L204.0 394.4 L210.0 396.5 L216.0 398.5 L222.0 400.5 L228.0 402.3 L234.0 404.1 L240.0 405.8 L246.0 407.5 L252.0 409.1 L258.0 410.6 L264.0 412.1 L270.0 413.5 L276.0 414.8 L282.0 416.1 L288.0 417.4 L294.0 418.6 L300.0 419.7 L306.0 420.8 L312.0 421.9 L318.0 422.9 L324.0 423.9 L330.0 424.9 L336.0 425.8 L342.0 426.6 L348.0 427.5 L354.0 428.3 L360.0 429.1 L366.0 429.8 L372.0 430.5 L378.0 431.2 L384.0 431.9 L390.0 432.5 L396.0 433.1 L402.0 433.7 L408.0 434.2" fill="none" stroke="#ffbe5c" stroke-width="1.2" opacity="0.85" stroke-dasharray="5 4"/>
+<path d="M60.0 372.1 L63.0 359.1 L66.0 347.4 L69.0 337.6 L72.0 330.2 L75.0 325.6 L78.0 324.0 L81.0 325.5 L84.0 329.8 L87.0 336.8 L90.0 346.0 L93.0 356.9 L96.0 369.0 L99.0 381.7 L102.0 385.5 L105.0 375.8 L108.0 367.2 L111.0 360.3 L114.0 355.4 L117.0 352.7 L120.0 352.4 L123.0 354.3 L126.0 358.5 L129.0 364.5 L132.0 372.2 L135.0 381.1 L138.0 390.6 L141.0 400.4 L144.0 396.6 L147.0 389.3 L150.0 383.2 L153.0 378.4 L156.0 375.2 L159.0 373.8 L162.0 374.2 L165.0 376.3 L168.0 380.1 L171.0 385.3 L174.0 391.7 L177.0 398.8 L180.0 406.3 L183.0 411.7 L186.0 405.7 L189.0 400.4 L192.0 395.9 L195.0 392.6 L198.0 390.6 L201.0 390.0 L204.0 390.9 L207.0 393.0 L210.0 396.4 L213.0 400.9 L216.0 406.0 L219.0 411.8 L222.0 417.7 L225.0 417.7 L228.0 413.2 L231.0 409.2 L234.0 406.0 L237.0 403.8 L240.0 402.7 L243.0 402.6 L246.0 403.6 L249.0 405.7 L252.0 408.7 L255.0 412.4 L258.0 416.7 L261.0 421.2 L264.0 425.9 L267.0 422.7 L270.0 419.2 L273.0 416.3 L276.0 414.1 L279.0 412.6 L282.0 412.0 L285.0 412.3 L288.0 413.4 L291.0 415.3 L294.0 417.9 L297.0 421.0 L300.0 424.5 L303.0 428.2 L306.0 429.7 L309.0 426.7 L312.0 424.1 L315.0 422.0 L318.0 420.4 L321.0 419.4 L324.0 419.2 L327.0 419.7 L330.0 420.8 L333.0 422.5 L336.0 424.8 L339.0 427.4 L342.0 430.2 L345.0 433.2 L348.0 432.3 L351.0 430.0 L354.0 428.0 L357.0 426.4 L360.0 425.3 L363.0 424.8 L366.0 424.8 L369.0 425.3 L372.0 426.4 L375.0 428.0 L378.0 429.9 L381.0 432.1 L384.0 434.5 L387.0 436.4 L390.0 434.5 L393.0 432.6 L396.0 431.1 L399.0 429.9 L402.0 429.2 L405.0 428.9 L408.0 429.1" fill="none" stroke="#5de2c2" stroke-width="1.6" opacity="1"/>
+<text x="332" y="330" fill="#ffbe5c">励振 E(f)（包絡）</text>
+<text x="120" y="404" fill="#5de2c2">経路間の干渉で細かく振動</text>
+<text x="398" y="446" fill="#9cb7ae">f</text>
+<!-- flow arrow into (d) -->
+<line x1="432" y1="380" x2="466" y2="380" stroke="#547068" stroke-width="1.4" marker-end="url(#arQ)"/>
+<text x="424" y="366" fill="#9cb7ae">逆FFT</text>
+<!-- (d) time-domain RIR -->
+<text x="482" y="292" fill="#e7f4ef">(d) 時間領域の RIR y(t): 各経路が τ_p の位置のパルスに</text>
+<line x1="500" y1="450" x2="866" y2="450" stroke="#547068"/>
+<line x1="524" y1="450" x2="524" y2="312" stroke="#ffbe5c" stroke-width="3"/>
+<line x1="566" y1="450" x2="566" y2="368" stroke="#5de2c2" stroke-width="2.4"/>
+<line x1="592" y1="450" x2="592" y2="384" stroke="#5de2c2" stroke-width="2.4"/>
+<line x1="628" y1="450" x2="628" y2="396" stroke="#5de2c2" stroke-width="2.4"/>
+<line x1="662" y1="450" x2="662" y2="408" stroke="#5de2c2" stroke-width="2.4"/>
+<g stroke="#c98bff" stroke-width="1.6" opacity=".85">
+<line x1="684" y1="450" x2="684" y2="424.0"/><line x1="692" y1="450" x2="692" y2="424.80792040221957"/><line x1="700" y1="450" x2="700" y2="425.31259399731596"/><line x1="708" y1="450" x2="708" y2="425.54677051208273"/><line x1="716" y1="450" x2="716" y2="425.5396628030813"/><line x1="724" y1="450" x2="724" y2="434.31732882779824"/><line x1="732" y1="450" x2="732" y2="433.903012364087"/><line x1="740" y1="450" x2="740" y2="433.31744693295224"/><line x1="748" y1="450" x2="748" y2="432.5791268986052"/><line x1="756" y1="450" x2="756" y2="440.7045492905416"/><line x1="764" y1="450" x2="764" y2="439.7084295095768"/><line x1="772" y1="450" x2="772" y2="438.6038937382883"/><line x1="780" y1="450" x2="780" y2="437.4026505717208"/><line x1="788" y1="450" x2="788" y2="436.11514411249914"/><line x1="796" y1="450" x2="796" y2="443.75069053213895"/><line x1="804" y1="450" x2="804" y2="442.31759988415325"/><line x1="812" y1="450" x2="812" y2="440.82328476171637"/><line x1="820" y1="450" x2="820" y2="439.2743572206332"/><line x1="828" y1="450" x2="828" y2="446.6767152349242"/><line x1="836" y1="450" x2="836" y2="445.035619815472"/><line x1="844" y1="450" x2="844" y2="443.35576380009013"/><line x1="852" y1="450" x2="852" y2="441.64133321447525"/><line x1="860" y1="450" x2="860" y2="439.8960620063642"/>
+</g>
+<text x="508" y="472" fill="#ffbe5c">直接音 τ = L/c</text>
+<text x="600" y="472" fill="#5de2c2">鏡面反射（§5）</text>
+<text x="736" y="472" fill="#c98bff">拡散尾部（§6）</text>
+<text x="850" y="446" fill="#9cb7ae">t</text>
+</g>
+</svg>
+<figcaption><b>図11: RIR の周波数領域合成の流れ。</b>(a) 各経路の6帯域ゲイン \(g_{p,b}\) を周波数軸上で線形補間して滑らかなスペクトル \(\tilde g_p(f)\) を作る。(b) それに遅延応答 \(D_p(f)=e^{-2\pi\mathrm{i} f\tau_p}\) を掛ける — 時間遅れは周波数領域では位相の傾きで、\(\tau_p\) が大きいほど \(f\) 方向に速く振動する。(c) 全経路の積和に励振スペクトル \(E(f)\) を掛けると、経路間の干渉で細かく振動する合計スペクトルになる。(d) 逆FFTで時間領域へ戻すと、各経路が到達時刻 \(\tau_p\) の位置のパルス（直接音・鏡面反射・拡散尾部）として現れる。</figcaption>
+</figure>
+
+<p>受音側の指向性は、到来方向 \(\hat d_p\) に対するチャンネル別の<b>受音伝達関数</b> \(H_{\mathrm{ch}}(\hat d, f)\) を各経路に乗じるだけで同じ枠組みに入る:</p>
+$$
+y_{\mathrm{ch}}(t) \;=\; \mathcal F^{-1}\!\Big[\, E(f)\, \sum_{p} \varsigma_p\,\tilde g_p(f)\, D_p(f)\, H_{\mathrm{ch}}(\hat d_p, f) \,\Big](t)
+$$
+<p>\(\mathrm{ch}\) はチャンネルの添字で、\(H_{\mathrm{ch}}\) の選択だけで受音系が切り替わる: モノラル（\(H\equiv1\)、上のモノラル式に一致）、実球面調和で表すアンビソニックス、素子位置の幾何遅延で表す円形・直線マイクアレイ、パラメトリック HRTF、実測 HARK 伝達関数（8ch tamago_rectf）（受音伝達関数レポート参照）。指標（EDT/T20/T30/C50/C80）は合成 RIR のエネルギー減衰曲線（Schroeder 積分: RIR の2乗を後方から累積したもの）から算出する。</p>
+
+<h2>8. 既定パラメータ</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>パラメータ</th><th>記号</th><th>既定値</th><th>意味</th></tr></thead>
+<tbody>
+<tr><td><code>support_sigma</code></td><td>\(s\)</td><td>3.0</td><td>有限支持の範囲（σ正規化距離 \(D_i\) の上限）と支持検証の閾値 \(e^{-s^2/2}\)</td></tr>
+<tr><td><code>depth_sigma_min</code> / <code>depth_sigma_scale</code></td><td>\(\sigma_{\min},\ c_d\)</td><td>0.02 m / 0.5</td><td>深度ゲート幅 \(\sigma_t=\max(\sigma_{\min}, c_d\bar\sigma_{i^*})\)</td></tr>
+<tr><td><code>normal_sigma_degrees</code></td><td>\(\psi_0\)</td><td>25°</td><td>法線ゲート幅</td></tr>
+<tr><td><code>cluster_cross_weight</code></td><td>\(w_\times\)</td><td>0.0</td><td>クラスタ跨ぎ統合の重み</td></tr>
+<tr><td><code>min_hit_confidence</code></td><td>\(\mathrm{conf}_{\min}\)</td><td>\(10^{-5}\)</td><td>有効ヒットの信頼度下限</td></tr>
+<tr><td><code>self_occlusion_clip_sigma</code></td><td>\(s_{\mathrm{clip}}\)</td><td>3.0</td><td>自己交差クリップの半径（局所σ単位。高さは 0.5σ 固定）</td></tr>
+<tr><td><code>air_absorption</code></td><td>\(\alpha\)</td><td>\(10^{-4}\) /m</td><td>空気吸収（振幅）</td></tr>
+<tr><td><code>speed_of_sound</code></td><td>\(c\)</td><td>343 m/s</td><td>音速</td></tr>
+<tr><td><code>max_order</code>（上限 <code>MAX_REFLECTION_ORDER</code>）</td><td>\(k\) の上限</td><td>3（≤10）</td><td>鏡像法の最大反射次数</td></tr>
+<tr><td><code>diffuse_rays</code> / <code>diffuse_max_bounces</code></td><td>\(N_{\mathrm{ray}}\)</td><td>2048 / 4</td><td>散乱レイの本数と最大バウンス</td></tr>
+<tr><td><code>fractional_delay</code> / <code>sinc_taps</code></td><td>—</td><td>windowed-sinc / 81</td><td>遅延カーネル（AcoustiX 比較時は acoustix）</td></tr>
+<tr><td><code>sign_random_min_order</code> / <code>diffuse_sign_randomization</code></td><td>—</td><td>4 / 有効</td><td>符号ランダム化ポリシー</td></tr>
+<tr><td><code>sample_rate</code> / <code>rir_seconds</code></td><td>—</td><td>48 kHz / 0.5 s</td><td>RIR の標本化と長さ</td></tr>
+</tbody></table></div>
+
+<h2>9. 記号の定義一覧</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>記号</th><th>定義</th><th>初出</th></tr></thead>
+<tbody>
+<tr><td colspan="3" class="group">シーン入力（手続き生成・SPZ）</td></tr>
+<tr><td>\(\Delta x\)</td><td>手続き生成の格子間隔（\(\sigma = 0.58\,\Delta x\)）</td><td>§2</td></tr>
+<tr><td>\(r_{\mathrm{sp}},\ r_{\mathrm{cyl}},\ N_{\mathrm{sec}}\)</td><td>球半径・円柱半径・円柱の方位セクタ数（既定6）</td><td>§2</td></tr>
+<tr><td>\(Q_i,\ q_{i,(k)}\)</td><td>四元数から得る回転行列と、その分散降順に並べた列ベクトル</td><td>§2</td></tr>
+<tr><td>\(\lambda_{i,k},\ v_{i,(k)}\)</td><td>SPZ の logスケールと、3軸分散 \(e^{2\lambda_{i,k}}\)（降順）</td><td>§2</td></tr>
+<tr><td>\(\mathrm{op}_i\)</td><td>スプラットの不透明度（\(<1/255\) は除外）</td><td>§2</td></tr>
+<tr><td>\(\bar c\)</td><td>シーン重心（法線の外向き整列に使用）</td><td>§2</td></tr>
+<tr><td>\(\mathrm{ax}_i,\ \gamma_i,\ \beta_i,\ N_{\mathrm{bin}}\)</td><td>法線の主軸番号・法線方向グループ・空間ビン・ビン分割数（既定2）</td><td>§2</td></tr>
+<tr><td>\(\mathbb 1[\cdot]\)</td><td>指示関数（条件が真なら1、偽なら0）</td><td>§2</td></tr>
+<tr><td colspan="3" class="group">表現・Soft Hit</td></tr>
+<tr><td>\(i,\ N\)</td><td>スプラットの添字と総数（\(i^{*}\): シードの添字）</td><td>§3</td></tr>
+<tr><td>\(c_i,\ T_i,\ n_i\)</td><td>スプラットの中心・接平面基底（\(\mathbb R^{3\times2}\)、列は直交単位ベクトル）・法線</td><td>§3</td></tr>
+<tr><td>\(\sigma_{i,1}^2, \sigma_{i,2}^2\)</td><td>接平面内の分散（\(\bar\sigma_i\): その2乗平均平方根）</td><td>§3</td></tr>
+<tr><td>\(\kappa_i\)</td><td>幾何信頼度 \([0,1]\)</td><td>§3</td></tr>
+<tr><td>\(\mathrm{cl}(i)\)</td><td>クラスタ id（平面的な面に対応）</td><td>§3</td></tr>
+<tr><td>\(M_i,\ \hat M,\ M_j\)</td><td>帯域別材料（エネルギー配分 [吸収, 鏡面, 拡散, 透過]、行和1）。仮想ヒット／クラスタの統合値</td><td>§3</td></tr>
+<tr><td>\(M_{j,b,\mathrm{spec}},\ \hat M_{b,\mathrm{spec}},\ \hat M_{b,\mathrm{diff}}\)</td><td>材料の成分表記: クラスタ \(j\)・帯域 \(b\) の鏡面成分／統合材料 \(\hat M\) の帯域 \(b\) 鏡面・拡散成分（エネルギー。振幅への寄与は平方根）</td><td>§5</td></tr>
+<tr><td>\(b,\ B\)</td><td>周波数帯域の添字と帯域数（既定 \(B=6\): 125–4000 Hz）</td><td>§3</td></tr>
+<tr><td>\(u_i(x),\ D_i(x)\)</td><td>接平面への射影座標と、そのσ正規化距離（この順の連鎖で支持ゲートを定める）</td><td>§3</td></tr>
+<tr><td>\(G_i^{\mathrm{support}}(x)\)</td><td>支持ゲート \(\kappa_i e^{-D_i^2(x)/2}\)（スプラットが点 \(x\) を覆う度合い。統合重み \(\hat w_i\) とは別）</td><td>§3</td></tr>
+<tr><td>\(o,\ d,\ t_i,\ x_i\)</td><td>レイ原点・方向（単位）・平面交差の距離・交点</td><td>§4</td></tr>
+<tr><td>\(t_{\min}\)</td><td>交差の最小受理距離（既定 \(10^{-4}\) m）</td><td>§4</td></tr>
+<tr><td>\(G_i^{\mathrm{depth}},G_i^{\mathrm{normal}},G_i^{\mathrm{cluster}}\)</td><td>深度・法線・クラスタの統合ゲート（直感的説明は §4 本文、図4・図5）</td><td>§4</td></tr>
+<tr><td>\(\sigma_t\)</td><td>深度窓幅 \(\max(\sigma_{\min}, c_d\bar\sigma_{i^{*}})\)</td><td>§4</td></tr>
+<tr><td>\(\tilde n_i,\ \psi_i\)</td><td>符号整列した法線 \(\operatorname{sign}(n_i\cdot n_{i^{*}})\,n_i\) と、それがシード法線となす角 \(\arccos(\tilde n_i\cdot n_{i^{*}})\)</td><td>§4</td></tr>
+<tr><td>\(\omega_i,\ \hat w_i\)</td><td>統合の生重み（4ゲートの積）と正規化した統合重み</td><td>§4</td></tr>
+<tr><td>\(\hat t,\ \hat x,\ \hat n\)</td><td>仮想ヒットの距離・位置・法線</td><td>§4</td></tr>
+<tr><td>\(C,\ V_t,\ V_n,\ \mathrm{conf}\)</td><td>カバー率（支持の総量）・深度分散・法線分散・ヒット信頼度（カバー率×深度一致度×法線整列度、図6）</td><td>§4</td></tr>
+<tr><td>\(r_i\)</td><td>スプラットの材料ラフネス</td><td>§4</td></tr>
+<tr><td>\(a,\ n_a,\ \sigma_a\)</td><td>自己交差クリップのアンカー位置・法線・局所寸法</td><td>§4</td></tr>
+<tr><td>\(\sigma\)</td><td>スプラットの接平面内標準偏差の総称（\(s\sigma\) の境界ボックス、\(0.5\sigma\) のクリップ高など）</td><td>§3</td></tr>
+<tr><td>\(\pi\)</td><td>円周率</td><td>§5</td></tr>
+<tr><td colspan="3" class="group">鏡面経路（鏡像法）</td></tr>
+<tr><td>\(j,\ K\)</td><td>クラスタ（代表平面）の添字と総数</td><td>§5</td></tr>
+<tr><td>\(p_j,\ n_j\)</td><td>代表平面の点と法線（信頼度加重）</td><td>§5</td></tr>
+<tr><td>\(x_s,\ x_r\)</td><td>音源・受音点の位置</td><td>§5</td></tr>
+<tr><td>\(x_s^{(m)},\ h_m\)</td><td>\(m\) 回鏡映した鏡像と \(m\) 番目の反射点</td><td>§5</td></tr>
+<tr><td>\(k,\ (j_1..j_k)\)</td><td>反射次数と平面列（隣接重複なし）</td><td>§5</td></tr>
+<tr><td>\(u\)</td><td>逆追跡の交点パラメータ（区間内条件 \(0<u<1\)）</td><td>§5</td></tr>
+<tr><td>\(L,\ \alpha,\ g_b\)</td><td>経路全長・空気吸収係数・帯域振幅ゲイン</td><td>§5</td></tr>
+<tr><td>\(S_m\)</td><td>反射点 \(h_m\) における支持の総和（カバー項 \(1-e^{-S_m}\)）</td><td>§5</td></tr>
+<tr><td colspan="3" class="group">拡散経路・合成</td></tr>
+<tr><td>\(N_{\mathrm{ray}},\ E_b,\ \Delta\)</td><td>散乱レイ本数・レイが運ぶ帯域エネルギー（振幅の2乗）・バウンス間距離</td><td>§6</td></tr>
+<tr><td>\(\leftarrow\)</td><td>逐次更新（代入）: バウンスごとに左辺の状態変数を右辺の値で置き換える</td><td>§6</td></tr>
+<tr><td>\(\theta_r,\ r_{\mathrm{recv}}\)</td><td>ヒット法線と受音方向のなす角・ヒット→受音点距離</td><td>§6</td></tr>
+<tr><td>\(q\)</td><td>継続方向の拡散選択確率（帯域平均の拡散比率）</td><td>§6</td></tr>
+<tr><td>\(p\)</td><td>経路の添字</td><td>§7</td></tr>
+<tr><td>\(\tau_p,\ c\)</td><td>到達時刻 \(L_p/c\) と音速</td><td>§7</td></tr>
+<tr><td>\(\varsigma_p\)</td><td>経路の符号 \(\pm1\)（ランダム化ポリシー）</td><td>§7</td></tr>
+<tr><td>\(\tilde g_p(f),\ D_p(f),\ E(f)\)</td><td>帯域ゲインの周波数補間・遅延応答・励振スペクトル（\(f\): 周波数）</td><td>§7</td></tr>
+<tr><td>\(\hat d_p\)</td><td>経路 \(p\) の到来方向（受音点へ入射する向きの単位ベクトル）</td><td>§7</td></tr>
+<tr><td>\(\mathrm{ch},\ H_{\mathrm{ch}}(\hat d, f),\ y_{\mathrm{ch}}\)</td><td>チャンネル添字・その複素受音伝達関数（モノラルは \(H\equiv1\)。HRTF／アレイ／実測TF）・チャンネル別RIR</td><td>§7</td></tr>
+<tr><td>\(\phi_p\)</td><td>遅延のサンプル小数部</td><td>§7</td></tr>
+<tr><td>\(y(t),\ \mathcal F^{-1},\ \mathrm{i}\)</td><td>合成RIR（\(t\): 時間）・逆フーリエ変換・虚数単位</td><td>§7</td></tr>
+</tbody></table></div>
+
+<p class="note">実装対応: §3・§4 は <code>acousticsim/geometry.py</code>（<code>soft_hit</code> / <code>segment_occluded</code> / <code>GaussianIndex</code>）と <code>data.py</code>、§2 は <code>scenes.py</code>（手続き生成）と <code>spz.py</code>（SPZ 読み込み・クラスタリング）、§5–§6 は <code>simulator.py</code>（<code>_cluster_planes</code> / <code>plane_sequences</code> / <code>_image_source_prefilter</code> / <code>_reflection_path</code> / <code>_diffuse_paths</code>）、§7 は <code>acoustics.py</code>（<code>paths_to_rir</code> / <code>fractional_delay_taps</code> / <code>delay_response</code> / <code>path_signs</code>）。検証と実測は各レポート（<a href="acoustix-comparison.html">AcoustiX比較</a>・<a href="ablation-report.html">アブレーション</a>・<a href="mesh-comparison.html">メッシュ再構成</a>・<a href="cluster-report.html">クラスタリング</a>・<a href="hmc-report.html">HMC推定</a>）を参照。数式レンダリングには MathJax（CDN）を使用しており、ビュワーの外部依存なし方針の例外は本ページと HMC レポートのみ。</p>
+</main></body></html>

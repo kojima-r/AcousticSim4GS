@@ -15,7 +15,7 @@ class DensityBenchmarkTests(unittest.TestCase):
         self.assertEqual(bundle["schemaVersion"], 1)
         self.assertEqual(
             [scene["id"] for scene in bundle["scenes"]],
-            ["rectangle", "combined-rectangles", "cylinder-room", "sphere"],
+            ["rectangle", "combined-rectangles", "cylinder-room", "baffle-room", "sphere"],
         )
         for scene in bundle["scenes"]:
             self.assertEqual(len(scene["samples"]), 2)
@@ -36,7 +36,7 @@ class DensityBenchmarkTests(unittest.TestCase):
             )
             decoded = json.loads(json_path.read_text(encoding="utf-8"))
             html = html_path.read_text(encoding="utf-8")
-            self.assertEqual(len(decoded["scenes"]), 4)
+            self.assertEqual(len(decoded["scenes"]), 5)
             self.assertIn("3DGS密度と", html)
             self.assertIn("transmissionPercent", html)
             self.assertNotIn("__DATA__", html)

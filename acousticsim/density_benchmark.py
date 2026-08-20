@@ -14,6 +14,7 @@ from .data import SimulationConfig
 from .geometry import GaussianIndex, soft_hit
 from .scenes import (
     combined_shoebox_gaussians,
+    baffle_room_gaussians,
     cylinder_room_gaussians,
     shoebox_gaussians,
     sphere_gaussians,
@@ -32,6 +33,10 @@ SCENES = (
     (
         "cylinder-room", "2b) 円柱付きL字室",
         cylinder_room_gaussians, (1.5, 2.8, 1.5),
+    ),
+    (
+        "baffle-room", "2c) 薄板スクリーン付き長方形室",
+        baffle_room_gaussians, (1.5, 2.5, 1.5),
     ),
     (
         "sphere", "3) 球面", sphere_gaussians, (3., 3., 3.),
@@ -144,7 +149,7 @@ main{max-width:1180px;margin:auto;padding:48px 24px 72px}a{color:var(--cyan)}h1{
 </style></head><body><main>
 <div class="eyebrow">AcousticSim4GS / density study</div>
 <h1>3DGS密度と<br>反射面透過率</h1>
-<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <b>密度・透過率</b> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a></p>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <b>密度・透過率</b> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a></p>
 <p class="lead">Gaussianの広がりを固定し、点間隔だけを変えたとき、形状表面へ向けたレイがSoft Hitを得られず通過する割合を測定した。値が低いほど反射面の被覆が高い。</p>
 <div class="grid" id="summary"></div>
 <section class="chart-wrap"><div class="legend" id="legend"></div><svg id="chart" viewBox="0 0 1000 520" role="img" aria-label="Gaussian点数と透過率の折れ線グラフ"></svg></section>

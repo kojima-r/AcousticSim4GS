@@ -167,6 +167,32 @@ CYLINDER_LAYOUT = (
 )
 
 
+# "Thin-pillar forest" positions (x, y): the L-room with many slimmer
+# pillars on a 0.74 m staggered grid. The same 29 positions serve three
+# radius variants (0.15 / 0.10 / 0.06 m); constraints are validated for the
+# LARGEST radius (clear of walls, of the source (1.2, 1.5, 1.4) ->
+# receiver (5.4, 5.2, 1.2) direct line, and of each other), so every
+# variant keeps the direct path unoccluded. The 0.06 m radius sits at ~2.4
+# reconstruction voxels where TSDF fusion bloats the pillars (measured rms
+# ~0.19 m), while splats auto-scale to the radius and stay exact.
+THIN_PILLAR_POSITIONS = (
+    (0.70, 0.70), (1.44, 0.70), (2.18, 0.70), (2.92, 0.70), (3.66, 0.70),
+    (4.40, 0.70), (5.14, 0.70),
+    (1.81, 1.44), (2.55, 1.44), (3.29, 1.44), (4.03, 1.44), (4.77, 1.44),
+    (5.51, 1.44),
+    (0.70, 2.18), (2.92, 2.18), (3.66, 2.18), (4.40, 2.18), (5.14, 2.18),
+    (1.07, 2.92), (1.81, 2.92), (4.03, 2.92), (4.77, 2.92), (5.51, 2.92),
+    (5.51, 4.40),
+    (3.66, 5.14), (4.40, 5.14),
+    (4.03, 5.88), (4.77, 5.88), (5.51, 5.88),
+)
+
+# Radius variants for the mesh-reconstruction comparison: a uniform sweep
+# from 0.15 m (resolved cleanly at the 0.05 m voxel) down to 0.06 m
+# (TSDF-band breakdown) in 0.01 m steps.
+THIN_PILLAR_RADII = tuple(round(0.15 - 0.01 * step, 2) for step in range(10))
+
+
 def cylinder_room_gaussians(
     spacing=0.35, bands=6, device="cpu", dtype=torch.float32,
     gap_probability=0.0, seed=0, gaussian_sigma: float | None = None,
@@ -231,3 +257,98 @@ def cylinder_room_gaussians(
             material.expand(count, bands, 4).clone(), cluster,
         ))
     return _concatenate_surfaces(parts)
+
+
+# Thin-baffle screen across the shoebox room: (y0, y1) spans of vertical
+# slats at x = BAFFLE_PLANE_X. The 0.06 m panel thickness is deliberately
+# below the mesh-reconstruction voxel (0.05 m TSDF band): the two opposite
+# signed-distance fields cancel inside a voxel, so re-meshing degrades or
+# loses the screen while the surface-aligned splats represent it exactly.
+# The source (1.2, 1.6, 1.3) and receiver (4.8, 3.4, 1.6) sit diagonally:
+# their direct line crosses the screen plane exactly at the central gap
+# (y = 2.5, clearance 0.2 m) so the direct path stays unoccluded, while all
+# four lateral first-order wall reflections cross the screen off-gap and are
+# blocked by the slats — the screen has a strong, measurable acoustic
+# effect in the reference solution. (The asymmetric placement also avoids a
+# Sionna 0.18 degeneracy that masks the LoS at max_depth >= 2 when source
+# and receiver lie on the symmetry line of the facing slat edges.)
+BAFFLE_PLANE_X = 3.0
+BAFFLE_THICKNESS = 0.06
+BAFFLE_LAYOUT = ((0.3, 1.1), (1.5, 2.3), (2.7, 3.5), (3.9, 4.7))
+
+
+def baffle_room_gaussians(
+    spacing=0.35, bands=6, device="cpu", dtype=torch.float32,
+    gap_probability=0.0, seed=0, gaussian_sigma: float | None = None,
+    baffles=BAFFLE_LAYOUT, plane_x=BAFFLE_PLANE_X,
+    thickness=BAFFLE_THICKNESS, height=3.0,
+    baffle_spacing: float | None = None, baffle_sigma: float | None = None,
+) -> GaussianSurface:
+    """Shoebox room (6 x 5 x 3 m) with a screen of thin vertical slats.
+
+    Each slat contributes two opposing splat faces (one cluster per face);
+    the 0.06 m edges are left unsplatted (acoustically negligible). Slat
+    splats default to a finer scale than the walls so their finite support
+    (3 sigma) stays well below the half-gap between slats — the same
+    feature-resolving rule as the cylinder pillars.
+    """
+    room = shoebox_gaussians(
+        (6., 5., 3.), spacing, bands, device, dtype, gap_probability, seed,
+        gaussian_sigma,
+    )
+    wall_sigma = spacing * .58 if gaussian_sigma is None else gaussian_sigma
+    step = min(spacing, .09) if baffle_spacing is None else baffle_spacing
+    sigma = min(wall_sigma, .05) if baffle_sigma is None else baffle_sigma
+    base_cluster = int(room.cluster.max()) + 1
+    parts = [room]
+    for index, (y0, y1) in enumerate(baffles):
+        if y1 <= y0:
+            raise ValueError("baffle spans must satisfy y1 > y0")
+        ys = torch.arange(y0 + step / 2, y1, step, device=device, dtype=dtype)
+        zs = torch.arange(step / 2, height, step, device=device, dtype=dtype)
+        yy, zz = torch.meshgrid(ys, zs, indexing="ij")
+        yy, zz = yy.flatten(), zz.flatten()
+        for side, direction in enumerate((-1., 1.)):
+            x_face = plane_x + direction * thickness / 2
+            count = yy.numel()
+            centers = torch.stack((
+                torch.full_like(yy, x_face), yy, zz,
+            ), -1)
+            normals = torch.zeros(count, 3, device=device, dtype=dtype)
+            normals[:, 0] = direction
+            basis = torch.zeros(count, 3, 2, device=device, dtype=dtype)
+            basis[:, 1, 0] = 1
+            basis[:, 2, 1] = 1
+            if gap_probability > 0:
+                generator = torch.Generator(device=device).manual_seed(
+                    seed + 211 + 2 * index + side,
+                )
+                keep = torch.rand(count, generator=generator, device=device) \
+                    >= gap_probability
+                centers, normals, basis = centers[keep], normals[keep], basis[keep]
+                count = centers.shape[0]
+            material = torch.tensor([.18, .72, .09, .01], device=device, dtype=dtype)
+            parts.append(GaussianSurface(
+                centers, basis,
+                torch.full((count, 2), sigma**2, device=device, dtype=dtype),
+                normals, torch.full((count,), .95, device=device, dtype=dtype),
+                material.expand(count, bands, 4).clone(),
+                torch.full(
+                    (count,), base_cluster + 2 * index + side,
+                    device=device, dtype=torch.long,
+                ),
+            ))
+    return _concatenate_surfaces(parts)
+
+
+def thin_pillar_room_gaussians(
+    spacing=0.35, bands=6, device="cpu", dtype=torch.float32,
+    gap_probability=0.0, seed=0, gaussian_sigma: float | None = None,
+    angular_clusters=6, height=3.0, radius: float = 0.06,
+) -> GaussianSurface:
+    """L-room with the 29-column thin-pillar forest at the given radius."""
+    cylinders = tuple((x, y, radius) for x, y in THIN_PILLAR_POSITIONS)
+    return cylinder_room_gaussians(
+        spacing, bands, device, dtype, gap_probability, seed, gaussian_sigma,
+        cylinders=cylinders, angular_clusters=angular_clusters, height=height,
+    )

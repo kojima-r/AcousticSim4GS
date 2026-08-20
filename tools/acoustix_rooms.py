@@ -81,6 +81,23 @@ STANDARD_SETTINGS = {
     "irSeconds": IR_SECONDS,
 }
 
+# Keep in sync with acousticsim.scenes.THIN_PILLAR_RADII.
+THIN_PILLAR_RADII = tuple(round(0.15 - 0.01 * step, 2) for step in range(10))
+
+THIN_PILLAR_ROOMS = tuple(
+    {
+        "id": f"thin-pillar-r{round(radius * 100):02d}",
+        "label": f"2d-{index}) 細柱の森（{index}）r={radius:.2f}",
+        "description": (
+            f"L字室に円柱29本（半径{radius:.2f} m、千鳥配置、共通レイアウト）"
+        ),
+        "source": (1.2, 1.5, 1.4),
+        "receiver": (5.4, 5.2, 1.2),
+    }
+    for index, radius in enumerate(THIN_PILLAR_RADII, 1)
+)
+
+
 ROOMS = (
     {
         "id": "rectangle",
@@ -102,6 +119,16 @@ ROOMS = (
         "description": "L字室に床から天井までの円柱17本（半径0.20 m、千鳥配置）を立てた室",
         "source": (1.2, 1.5, 1.4),
         "receiver": (5.4, 5.2, 1.2),
+    },
+    *THIN_PILLAR_ROOMS,
+    {
+        "id": "baffle-room",
+        "label": "2c) 薄板スクリーン付き長方形室",
+        "description": "長方形室に厚さ0.06 mの薄板スラット4枚のスクリーンを立てた室（中央に0.4 m のギャップ）",
+        # z を非対称にする（1.4/1.4 の完全対称配置では Sionna 0.18 が
+        # max_depth>=2 で LoS をマスクする縮退があるため）。
+        "source": (1.2, 1.6, 1.3),
+        "receiver": (4.8, 3.4, 1.6),
     },
     {
         "id": "sphere",
@@ -228,6 +255,40 @@ CYLINDERS = (
 )
 
 
+# Keep in sync with acousticsim.scenes.BAFFLE_* (torch-free environment).
+BAFFLE_PLANE_X = 3.0
+BAFFLE_THICKNESS = 0.06
+BAFFLES = ((0.3, 1.1), (1.5, 2.3), (2.7, 3.5), (3.9, 4.7))
+
+
+def baffle_room_mesh(baffles=BAFFLES, plane_x=BAFFLE_PLANE_X,
+                     thickness=BAFFLE_THICKNESS, height=3.):
+    """Shoebox mesh plus thin slat boxes for the baffle screen."""
+    vertices, faces = box_mesh((6., 5., 3.))
+    vertex_list, face_list = [vertices], [faces]
+    offset = len(vertices)
+    quads = (
+        (0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4),
+        (2, 3, 7, 6), (1, 2, 6, 5), (3, 0, 4, 7),
+    )
+    for y0, y1 in baffles:
+        x0, x1 = plane_x - thickness / 2, plane_x + thickness / 2
+        v = np.array([
+            [x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0],
+            [x0, y0, height], [x1, y0, height], [x1, y1, height], [x0, y1, height],
+        ], dtype=np.float64)
+        slab = []
+        for a, b, c, d in quads:
+            slab += [(offset + a, offset + b, offset + c),
+                     (offset + a, offset + c, offset + d)]
+        vertex_list.append(v)
+        face_list.append(np.array(slab, dtype=np.int64))
+        offset += 8
+    return np.vstack(vertex_list), np.vstack(face_list)
+
+
+
+
 def cylinder_room_mesh(cylinders=CYLINDERS, height=3., segments=64):
     """L-room mesh plus lateral tube meshes for the pillars."""
     vertices, faces = l_room_mesh(height)
@@ -252,10 +313,35 @@ def cylinder_room_mesh(cylinders=CYLINDERS, height=3., segments=64):
     return np.vstack(vertex_list), np.vstack(face_list)
 
 
+# Keep in sync with acousticsim.scenes.THIN_PILLAR_POSITIONS / _RADII.
+THIN_PILLAR_POSITIONS = (
+    (0.70, 0.70), (1.44, 0.70), (2.18, 0.70), (2.92, 0.70), (3.66, 0.70),
+    (4.40, 0.70), (5.14, 0.70),
+    (1.81, 1.44), (2.55, 1.44), (3.29, 1.44), (4.03, 1.44), (4.77, 1.44),
+    (5.51, 1.44),
+    (0.70, 2.18), (2.92, 2.18), (3.66, 2.18), (4.40, 2.18), (5.14, 2.18),
+    (1.07, 2.92), (1.81, 2.92), (4.03, 2.92), (4.77, 2.92), (5.51, 2.92),
+    (5.51, 4.40),
+    (3.66, 5.14), (4.40, 5.14),
+    (4.03, 5.88), (4.77, 5.88), (5.51, 5.88),
+)
+
+
+def thin_pillar_mesh(radius):
+    cylinders = tuple((x, y, radius) for x, y in THIN_PILLAR_POSITIONS)
+    return cylinder_room_mesh(cylinders, segments=32)
+
+
 MESH_BUILDERS = {
     "rectangle": lambda: box_mesh(BOX_DIMENSIONS),
     "combined-rectangles": l_room_mesh,
     "cylinder-room": cylinder_room_mesh,
+    **{
+        f"thin-pillar-r{round(radius * 100):02d}":
+            (lambda radius=radius: thin_pillar_mesh(radius))
+        for radius in THIN_PILLAR_RADII
+    },
+    "baffle-room": baffle_room_mesh,
     "sphere": sphere_mesh,
 }
 
@@ -353,10 +439,32 @@ def compute_room_paths(xml_path: Path, source, rx_positions, settings) -> list[d
     # objects: [max_depth, num_rx, num_tx, max_num_paths], -1-padded ->
     # the number of valid entries per path is its reflection order.
     bounces_all = (paths.objects.numpy() >= 0).sum(0)
+    # [max_depth, num_rx, num_tx, max_num_paths, 3] reflection vertices; a
+    # specular point landing exactly on a shared edge of two coplanar
+    # triangles is reported once per triangle -> deduplicate identical
+    # (delay, vertex-sequence) paths (commuting reflection pairs share the
+    # delay but not the vertices, so they are kept).
+    vertices_all = paths.vertices.numpy()
     results = []
     for index in range(len(rx_positions)):
         rx_tau = tau[index, 0]
         valid = np.where(mask[index, 0] & np.isfinite(rx_tau) & (rx_tau > 0))[0]
+        seen, keep = set(), []
+        for path_index in valid:
+            key = (
+                round(float(rx_tau[path_index]) * SPEED_OF_LIGHT, 6),
+                tuple(np.round(
+                    vertices_all[:, index, 0, path_index, :].ravel(), 5,
+                ).tolist()),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            keep.append(path_index)
+        if len(keep) != len(valid):
+            print(f"  受音点{index}: 三角形共有エッジ上の重複経路 "
+                  f"{len(valid) - len(keep)} 本を除去")
+        valid = np.array(keep, dtype=np.int64)
         distances = rx_tau[valid] * SPEED_OF_LIGHT
         amplitude = amplitude_all[index, :, 0, 0, :, 0]
         amplitude = (

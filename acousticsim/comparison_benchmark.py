@@ -14,7 +14,8 @@ from .acoustics import acoustic_metrics
 from .data import GaussianSurface, SimulationConfig
 from .geometry import GaussianIndex, soft_hit
 from .scenes import (
-    combined_shoebox_gaussians, cylinder_room_gaussians, shoebox_gaussians,
+    baffle_room_gaussians, combined_shoebox_gaussians, cylinder_room_gaussians,
+    shoebox_gaussians,
     sphere_gaussians,
 )
 from .simulator import AcousticSimulator
@@ -237,6 +238,17 @@ def run_comparison_benchmark(
         cylinder,
         torch.tensor([1.2, 1.5, 1.4], device=device),
         torch.tensor([5.4, 5.2, 1.2], device=device),
+        1000 * (time.perf_counter() - start), None,
+    ))
+
+    start = time.perf_counter()
+    baffle = baffle_room_gaussians(spacing=.30, device=device, seed=seed)
+    scenarios.append((
+        "baffle-room", "2c) 薄板スクリーン付き長方形室",
+        "長方形室に厚さ0.06 mの薄板スラット4枚のスクリーン（中央ギャップ0.4 m）を立てた室",
+        baffle,
+        torch.tensor([1.2, 1.6, 1.3], device=device),
+        torch.tensor([4.8, 3.4, 1.6], device=device),
         1000 * (time.perf_counter() - start), None,
     ))
 

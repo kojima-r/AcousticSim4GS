@@ -31,17 +31,47 @@ from .acoustix_comparison import (
 )
 from .data import SimulationConfig
 from .meshing import (
-    box_sdf, cylinder_room_sdf, decimate_mesh, l_room_sdf, mesh_stats,
-    mesh_surface_error, read_ply, reconstruct_mesh, sphere_sdf, write_ply,
+    baffle_room_sdf, box_sdf, cylinder_room_sdf, decimate_mesh, l_room_sdf,
+    thin_pillar_room_sdf,
+    mesh_stats, mesh_surface_error, read_ply, reconstruct_mesh, sphere_sdf,
+    write_ply,
 )
 from .scenes import (
-    combined_shoebox_gaussians, cylinder_room_gaussians, shoebox_gaussians,
-    sphere_gaussians,
+    THIN_PILLAR_RADII, baffle_room_gaussians, combined_shoebox_gaussians,
+    cylinder_room_gaussians, shoebox_gaussians, sphere_gaussians,
+    thin_pillar_room_gaussians,
 )
 from .simulator import AcousticSimulator
 from .spz import load_spz
 
 BANDS = (125., 250., 500., 1000., 2000., 4000.)
+
+def _thin_pillar_scene(index: int, radius: float) -> dict:
+    """One radius variant of the thin-pillar forest (shared 29 positions)."""
+    return {
+        "id": f"thin-pillar-r{round(radius * 100):02d}",
+        "label": f"2d-{index}) 細柱の森（{index}）r={radius:.2f}",
+        "description": (
+            f"L字室に円柱29本（半径{radius:.2f} m、直径{2 * radius / .05:.1f}voxel、"
+            "千鳥配置、共通レイアウト）。スプラットは半径に自動追従"
+            "（間隔r/2・σ=r/3.5）する。"
+        ),
+        "pillarRadiusM": radius,
+        "builder": (
+            lambda radius=radius, **kw: thin_pillar_room_gaussians(radius=radius, **kw)
+        ),
+        "sdf": (lambda radius=radius: thin_pillar_room_sdf(radius=radius)),
+        "source": (1.2, 1.5, 1.4), "receiver": (5.4, 5.2, 1.2),
+    }
+
+
+# Uniform radius sweep 0.15 -> 0.06 m; the shared layout is validated for
+# the largest radius so every variant keeps the direct path unoccluded.
+_THIN_PILLAR_SCENES = tuple(
+    _thin_pillar_scene(index, radius)
+    for index, radius in enumerate(THIN_PILLAR_RADII, 1)
+)
+
 
 # Source/receiver matching tools/acoustix_rooms.py ROOMS.
 PROCEDURAL_SCENES = (
@@ -62,6 +92,17 @@ PROCEDURAL_SCENES = (
         "description": "L字室に床から天井までの円柱17本（半径0.20 m、千鳥配置）を立てた室",
         "builder": cylinder_room_gaussians, "sdf": cylinder_room_sdf,
         "source": (1.2, 1.5, 1.4), "receiver": (5.4, 5.2, 1.2),
+    },
+    *_THIN_PILLAR_SCENES,
+    {
+        "id": "baffle-room", "label": "2c) 薄板スクリーン付き長方形室",
+        "description": (
+            "長方形室に厚さ0.06 mの薄板スラット4枚のスクリーン（中央ギャップ0.4 m）。"
+            "板厚が再構成ボクセル（0.05 m）を下回り、両面のTSDFが干渉して"
+            "再メッシュ化が最も劣化する設計。スプラットは両面を厳密に表現する。"
+        ),
+        "builder": baffle_room_gaussians, "sdf": baffle_room_sdf,
+        "source": (1.2, 1.6, 1.3), "receiver": (4.8, 3.4, 1.6),
     },
     {
         "id": "sphere", "label": "3) 球面",
@@ -104,11 +145,16 @@ def export_meshes(
     voxel: float = .05,
     spz_max_points: int = 30_000,
     spz_cluster_bins: int = 2,
+    scene_ids: list[str] | None = None,
 ) -> dict:
     mesh_dir = Path(mesh_dir)
     mesh_dir.mkdir(parents=True, exist_ok=True)
     scenes = []
-    for spec in PROCEDURAL_SCENES:
+    selected = [
+        spec for spec in PROCEDURAL_SCENES
+        if scene_ids is None or spec["id"] in scene_ids
+    ]
+    for spec in selected:
         surface = spec["builder"](spacing=spacing, device=device, seed=seed)
         vertices, faces = reconstruct_mesh(surface, voxel=voxel)
         ply = write_ply(mesh_dir / f"{spec['id']}.ply", vertices, faces)
@@ -118,6 +164,7 @@ def export_meshes(
             "ply": str(ply.resolve()),
             "source": list(spec["source"]), "receiver": list(spec["receiver"]),
             "voxelM": voxel,
+            "pillarRadiusM": spec.get("pillarRadiusM"),
             "gaussians": int(surface.centers.shape[0]),
             "meshStats": mesh_stats(vertices, faces),
             "geometryError": mesh_surface_error(vertices, spec["sdf"]()),
@@ -266,7 +313,12 @@ def build_report(
             scene_id, device, seed, spacing,
             spz_path, spz_max_points, spz_cluster_bins,
         )
-        display = _display_payload(entry, surface)
+        if scene_id.startswith("thin-pillar"):
+            # 10-variant sweep: halve the embedded viewer budget per scene
+            # to keep the report size manageable.
+            display = _display_payload(entry, surface, max_points=10_000, max_faces=14_000)
+        else:
+            display = _display_payload(entry, surface)
         gs_ir, gs_toa = _gs_series(surface, entry, device, max_order)
         run = mesh_by_id[scene_id]
         mesh_ir = torch.tensor(run["ir"], dtype=torch.float32)
@@ -295,33 +347,44 @@ def build_report(
             toa["axAnalytic"] = [round(v, 3) for v in analytic_toa]
             matches["meshVsAnalytic"] = _match_toa(mesh_toa, analytic_toa)
             matches["gsVsAnalytic"] = _match_toa(gs_toa, analytic_toa)
-            # Acoustic deviation caused purely by re-meshing.
-            def delta(key):
-                a, b = engines["axMesh"].get(key), engines["axAnalytic"].get(key)
-                return round(a - b, 3) if a is not None and b is not None else None
-            remesh = {
-                "directToaDeltaMs": delta("directToaMs"),
-                "C50DeltaDb": delta("C50_dB"),
-                "C80DeltaDb": delta("C80_dB"),
-                "RT60DeltaS": delta("RT60_s"),
-                "pathCountDelta": engines["axMesh"]["paths"] - engines["axAnalytic"]["paths"],
-                "bandDeltaDb": [
-                    round(m - a, 2) for m, a in zip(
-                        engines["axMesh"]["bandsDb"], engines["axAnalytic"]["bandsDb"],
-                    )
-                ],
-                "toaMeanAbsDeltaMs": matches["meshVsAnalytic"]["meanAbsDeltaMs"],
-                "toaMatched": matches["meshVsAnalytic"]["matched"],
-            }
+
+            # Deviation of an engine from the analytic-mesh reference: the
+            # re-meshed AcoustiX isolates the damage caused purely by mesh
+            # reconstruction, the mesh-free 3DGS Soft Hit is the contrast.
+            def deviation(engine_key, match_key):
+                def delta(key):
+                    a = engines[engine_key].get(key)
+                    b = engines["axAnalytic"].get(key)
+                    return round(a - b, 3) if a is not None and b is not None else None
+                return {
+                    "directToaDeltaMs": delta("directToaMs"),
+                    "C50DeltaDb": delta("C50_dB"),
+                    "C80DeltaDb": delta("C80_dB"),
+                    "RT60DeltaS": delta("RT60_s"),
+                    "pathCountDelta": engines[engine_key]["paths"] - engines["axAnalytic"]["paths"],
+                    "bandDeltaDb": [
+                        round(m - a, 2) for m, a in zip(
+                            engines[engine_key]["bandsDb"], engines["axAnalytic"]["bandsDb"],
+                        )
+                    ],
+                    "toaMeanAbsDeltaMs": matches[match_key]["meanAbsDeltaMs"],
+                    "toaMatched": matches[match_key]["matched"],
+                }
+            remesh = deviation("axMesh", "meshVsAnalytic")
+            gs_deviation = deviation("gs", "gsVsAnalytic")
+        else:
+            gs_deviation = None
         scenes.append({
             "id": scene_id, "label": entry["label"],
             "description": entry["description"],
             "voxelM": entry["voxelM"],
+            "pillarRadiusM": entry.get("pillarRadiusM"),
             "meshStats": entry["meshStats"],
             "geometryError": entry["geometryError"],
             "engines": engines, "wave": waves, "edc": edcs,
             "spectrum": spectra, "toa": toa, "matches": matches,
             "remeshDeviation": remesh,
+            "gsDeviation": gs_deviation,
             "display": display,
         })
         label = entry["label"]
@@ -379,10 +442,17 @@ th{color:var(--text);font-weight:600}td:first-child,th:first-child{text-align:le
 canvas.viewer{width:100%;height:340px;display:block;background:#0a0e0d;border-radius:10px;cursor:grab;touch-action:none}
 .viewer-hint{color:#6f8b81;font-size:11px;margin:6px 0 8px}
 .report-nav{margin:2px 0 0;font-size:13px;color:var(--muted)}.report-nav a{color:var(--cyan)}.report-nav b{color:var(--text);font-weight:600}
+details.variants{margin:26px 0 0;border:1px solid var(--line);border-radius:14px;padding:0 16px 4px;background:color-mix(in srgb,var(--panel) 55%,transparent)}
+details.variants>summary{cursor:pointer;list-style:none;padding:13px 0;color:var(--cyan);font-weight:600;font-size:14px}
+details.variants>summary::before{content:"▸ ";transition:.15s}
+details.variants[open]>summary::before{content:"▾ "}
+details.variants>summary:hover{color:var(--text)}
+details.variants section{margin:8px 0 30px}
+details.variants section>h3{font-size:clamp(16px,2.2vw,22px);margin:20px 0 6px;letter-spacing:-.02em}
 </style></head><body><main>
 <p class="eyebrow">Surface-Aligned Gaussian Soft Hit</p>
 <h1>メッシュ再構成とAcoustiX音響比較</h1>
-<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <b>メッシュ再構成</b></p>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <b>メッシュ再構成</b> / <a href="hmc-report.html">HMC推定</a></p>
 <p class="lead" id="lead"></p>
 <div id="sections"></div>
 <p class="note" id="footNote"></p>
@@ -394,19 +464,20 @@ const KEYS=["gs","axMesh","axAnalytic"];
 const L={gs:"3DGS Soft Hit（メッシュ不要）",axMesh:"AcoustiX（再構成メッシュ）",axAnalytic:"AcoustiX（解析メッシュ）"};
 const C={gs:"#5de2c2",axMesh:"#ffbe5c",axAnalytic:"#ff7795"};
 document.getElementById("lead").textContent=
- `3D Gaussian splattingデータからメッシュを再構成（${data.meshConfig.method}、ボクセル${data.meshConfig.voxelM} m）し、AcoustiX（一致条件: 最大${data.acoustixConfig.maxDepth}次反射・散乱/ノイズ無効）でレイトレーシングしたIRを、メッシュ化を経ない3DGS Soft HitのIR（最大${data.gsConfig.maxOrder}次・同一合成カーネル）および解析メッシュ上のAcoustiXと比較する。幾何既知の3室では再メッシュ化の幾何誤差と、それによるAcoustiXの音響特性のずれ（Δ=再構成−解析）も示す。`;
+ `3D Gaussian splattingデータからメッシュを再構成（${data.meshConfig.method}、ボクセル${data.meshConfig.voxelM} m）し、AcoustiX（一致条件: 最大${data.acoustixConfig.maxDepth}次反射・散乱/ノイズ無効）でレイトレーシングしたIRを、メッシュ化を経ない3DGS Soft HitのIR（最大${data.gsConfig.maxOrder}次・同一合成カーネル）および解析メッシュ上のAcoustiXと比較する。幾何既知の室では再メッシュ化の幾何誤差と、解析メッシュ基準の音響偏差2種 — Δ再メッシュ化（AcoustiX再構成−解析: メッシュ再構成誤差の影響）と Δ3DGS Soft Hit（3DGS−解析: メッシュ化を経ない場合の残差） — を並記する。両者の差が再メッシュ化のコストを表す。`;
 document.getElementById("footNote").innerHTML=
  `再構成手法の検討: GeoSVR・GS2Mesh・SVRasterはいずれも姿勢付き多視点画像からの学習・深度推定を要するパイプラインであり、学習済みスプラットのみが入力の本環境では画像依存工程は適用できない。3手法に共通するスプラット/ボクセル場からの抽出工程に相当する「スプラット接平面の符号付き距離場融合＋マーチング四面体」を実装した（GS2MeshのTSDF融合・SVRasterのボクセル等値面抽出に対応）。平面はサブボクセル精度で再構成される一方、コーナーの丸まりと曲面の接平面融合バイアス（〜σ²/2R）が残り、これがメッシュ経由AcoustiXの経路構造のずれとして現れる。3DGS Soft Hitはメッシュ化を経ないため再メッシュ化誤差の影響を受けない。 <a href="acoustix-comparison.html">AcoustiX比較レポート</a>（解析メッシュ・拡散あり高精細の詳細比較）も参照。`;
 function svgEl(t,a,x){const e=document.createElementNS("http://www.w3.org/2000/svg",t);for(const k in a)e.setAttribute(k,a[k]);if(x!=null)e.textContent=x;return e}
-function frame(svg,W,H,pad,x0,x1,y0,y1,xlab,xlog){
+function frame(svg,W,H,pad,x0,x1,y0,y1,xlab,xlog,xfmt,yfmt){
  svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+ xfmt=xfmt||(v=>v.toFixed(0));yfmt=yfmt||(v=>v.toFixed(0));
  const sx=v=>{const t=xlog?(Math.log10(v)-Math.log10(x0))/(Math.log10(x1)-Math.log10(x0)):(v-x0)/(x1-x0);return pad.l+t*(W-pad.l-pad.r)};
  const sy=v=>H-pad.b-(v-y0)/(y1-y0)*(H-pad.t-pad.b);
  svg.append(svgEl("line",{x1:pad.l,y1:H-pad.b,x2:W-pad.r,y2:H-pad.b,class:"axis-line"}));
  svg.append(svgEl("line",{x1:pad.l,y1:pad.t,x2:pad.l,y2:H-pad.b,class:"axis-line"}));
  if(xlog){for(const v of[100,1000,10000])if(v>=x0&&v<=x1){svg.append(svgEl("line",{x1:sx(v),y1:pad.t,x2:sx(v),y2:H-pad.b,class:"gridline"}));svg.append(svgEl("text",{x:sx(v),y:H-pad.b+13,class:"tick","text-anchor":"middle"},v>=1000?(v/1000)+"k":v))}}
- else for(let i=0;i<=4;i++){const v=x0+(x1-x0)*i/4;svg.append(svgEl("text",{x:sx(v),y:H-pad.b+13,class:"tick","text-anchor":"middle"},v.toFixed(0)))}
- for(let i=0;i<=4;i++){const v=y0+(y1-y0)*i/4;svg.append(svgEl("text",{x:pad.l-5,y:sy(v)+3,class:"tick","text-anchor":"end"},v.toFixed(0)))}
+ else for(let i=0;i<=4;i++){const v=x0+(x1-x0)*i/4;svg.append(svgEl("text",{x:sx(v),y:H-pad.b+13,class:"tick","text-anchor":"middle"},xfmt(v)))}
+ for(let i=0;i<=4;i++){const v=y0+(y1-y0)*i/4;svg.append(svgEl("text",{x:pad.l-5,y:sy(v)+3,class:"tick","text-anchor":"end"},yfmt(v)))}
  svg.append(svgEl("text",{x:(pad.l+W-pad.r)/2,y:H-3,class:"tick","text-anchor":"middle"},xlab));
  return{sx,sy,add:(t,a,x)=>{const e=svgEl(t,a,x);svg.append(e);return e}};
 }
@@ -438,7 +509,80 @@ function specChart(el,scene){
 }
 const fmt=(v,d=2)=>v==null?"—":(+v).toFixed(d);
 const root=document.getElementById("sections");
-for(const scene of data.scenes){
+// 細柱の森 半径スイープ: 横軸 r で劣化の遷移をプロット（2d統合セクション内に描画）
+function renderSweep(container){
+ const sweep=data.scenes.filter(s=>s.pillarRadiusM!=null&&s.remeshDeviation&&s.gsDeviation);
+ if(sweep.length<3)return;
+ sweep.sort((a,b)=>a.pillarRadiusM-b.pillarRadiusM);
+ const R=sweep.map(s=>s.pillarRadiusM);
+ const x0=Math.min(...R)-.005,x1=Math.max(...R)+.005;
+ const wrap=document.createElement("div");
+ wrap.innerHTML=`<div class="legend"><span><i style="background:${C.gs}"></i>${L.gs}</span><span><i style="background:${C.axMesh}"></i>${L.axMesh}</span><span><i style="background:${C.axAnalytic}"></i>${L.axAnalytic}</span></div>
+ <div class="charts"></div>
+ <div class="table-wrap"><table><thead>
+ <tr><th>r (m)</th><th>直径/voxel</th><th>再構成rms (mm)</th><th>経路 解析</th><th>経路 再構成</th><th>経路 3DGS</th><th>3DGS×解析 一致/Δms</th><th>再構成×解析 一致/Δms</th><th>Δ再メッシュC50</th><th>Δ3DGS C50</th></tr>
+ </thead><tbody>${sweep.map(s=>{
+  const e=s.engines,m=s.matches,rd=s.remeshDeviation,gd=s.gsDeviation;
+  const f=(v,d=2)=>v==null?"—":(+v).toFixed(d);
+  return`<tr><td>${s.pillarRadiusM.toFixed(2)}</td><td>${(2*s.pillarRadiusM/data.meshConfig.voxelM).toFixed(1)}</td><td>${(s.geometryError.rmsM*1000).toFixed(0)}</td><td>${e.axAnalytic.paths}</td><td>${e.axMesh.paths}</td><td>${e.gs.paths}</td><td>${m.gsVsAnalytic.matched}/${e.gs.paths} / ${f(m.gsVsAnalytic.meanAbsDeltaMs,3)}</td><td>${m.meshVsAnalytic.matched}/${e.axMesh.paths} / ${f(m.meshVsAnalytic.meanAbsDeltaMs,3)}</td><td>${f(rd.C50DeltaDb)}</td><td>${f(gd.C50DeltaDb)}</td></tr>`
+ }).join("")}</tbody></table></div>`;
+ container.append(wrap);
+ const holder=wrap.querySelector(".charts");
+ const guides=f=>{
+  const rBand=.075; // 直径=TSDF帯域(3voxel)となる半径
+  if(rBand>x0&&rBand<x1){f.add("line",{x1:f.sx(rBand),y1:f.sy(f.y0),x2:f.sx(rBand),y2:f.sy(f.y1),class:"gridline","stroke-dasharray":"4 3"});}
+ };
+ const sweepChart=(title,series,ylabel,opts)=>{
+  opts=opts||{};
+  const flat=series.flatMap(([vals])=>vals.filter(v=>v!=null));
+  let ymin=opts.ymin!=null?opts.ymin:Math.min(0,...flat);
+  let ymax=opts.ymax!=null?opts.ymax:Math.max(...flat);
+  const margin=(ymax-ymin)*.12||1;
+  if(opts.ymax==null)ymax+=margin;
+  if(opts.ymin==null&&ymin<0)ymin-=margin;
+  const cw=document.createElement("div");cw.className="chart-wrap";
+  cw.innerHTML=`<h3>${title}</h3>`;holder.append(cw);
+  const svg=svgEl("svg",{});cw.append(svg);
+  const f=frame(svg,520,250,{l:46,r:10,t:8,b:32},x0,x1,ymin,ymax,`柱半径 r (m) — ${ylabel}`,false,v=>v.toFixed(2),opts.yfmt);
+  f.y0=ymin;f.y1=ymax;guides(f);
+  if(ymin<0)f.add("line",{x1:f.sx(x0),y1:f.sy(0),x2:f.sx(x1),y2:f.sy(0),class:"axis-line","stroke-dasharray":"2 3"});
+  for(const[vals,color]of series){
+   const xs=[],ys=[];
+   vals.forEach((v,i)=>{if(v!=null){xs.push(R[i]);ys.push(Math.max(ymin,Math.min(v,ymax)))}});
+   if(xs.length>1)poly(f,xs,ys,color,1.8);
+   xs.forEach((x,i)=>f.add("circle",{cx:f.sx(x),cy:f.sy(ys[i]),r:3.5,fill:color}));
+  }
+  if(opts.extra)opts.extra(f);
+ };
+ const rms=sweep.map(s=>s.geometryError.rmsM*1000);
+ sweepChart("再構成の幾何誤差 RMS",[[rms,C.axMesh]],"rms (mm)",{ymin:0,extra:f=>{
+   f.add("line",{x1:f.sx(x0),y1:f.sy(50),x2:f.sx(x1),y2:f.sy(50),class:"gridline","stroke-dasharray":"2 3"});
+   f.add("text",{x:f.sx(x0)+4,y:f.sy(50)-4,class:"tick"},"voxel 50 mm");
+  }});
+ sweepChart("有効経路数（≤3次）",
+  [[sweep.map(s=>s.engines.axAnalytic.paths),C.axAnalytic],
+   [sweep.map(s=>s.engines.gs.paths),C.gs],
+   [sweep.map(s=>s.engines.axMesh.paths),C.axMesh]],"経路数",{ymin:0});
+ sweepChart("解析メッシュ基準のTOAずれ（平均絶対値）",
+  [[sweep.map(s=>s.remeshDeviation.toaMeanAbsDeltaMs??0),C.axMesh],
+   [sweep.map(s=>s.gsDeviation.toaMeanAbsDeltaMs??0),C.gs]],"|ΔTOA| (ms)",
+  {ymin:0,yfmt:v=>v.toFixed(2)});
+ sweepChart("解析経路の再現率（TOA一致数/解析経路数）",
+  [[sweep.map(s=>100*s.matches.meshVsAnalytic.matched/Math.max(1,s.engines.axAnalytic.paths)),C.axMesh],
+   [sweep.map(s=>100*s.matches.gsVsAnalytic.matched/Math.max(1,s.engines.axAnalytic.paths)),C.gs]],
+  "再現率 (%)",{ymin:0,ymax:110});
+ sweepChart("ΔC50（解析メッシュ基準）",
+  [[sweep.map(s=>s.remeshDeviation.C50DeltaDb),C.axMesh],
+   [sweep.map(s=>s.gsDeviation.C50DeltaDb),C.gs]],"ΔC50 (dB)",{yfmt:v=>v.toFixed(1)});
+ sweepChart("ΔC80（解析メッシュ基準）",
+  [[sweep.map(s=>s.remeshDeviation.C80DeltaDb),C.axMesh],
+   [sweep.map(s=>s.gsDeviation.C80DeltaDb),C.gs]],"ΔC80 (dB)",{yfmt:v=>v.toFixed(1)});
+ sweepChart("ΔRT60（解析メッシュ基準）",
+  [[sweep.map(s=>s.remeshDeviation.RT60DeltaS),C.axMesh],
+   [sweep.map(s=>s.gsDeviation.RT60DeltaS),C.gs]],"ΔRT60 (s)",{yfmt:v=>v.toFixed(2)});
+}
+function renderScene(scene,container,tag){
+ tag=tag||"h2";
  const sec=document.createElement("section");
  const e=scene.engines,g=scene.geometryError,st=scene.meshStats;
  const cards=[
@@ -447,39 +591,63 @@ for(const scene of data.scenes){
   g?["幾何誤差 RMS",`${(g.rmsM*1000).toFixed(1)} mm`]:null,
   g?["幾何誤差 P95 / 最大",`${(g.p95M*1000).toFixed(0)} / ${(g.maxM*1000).toFixed(0)} mm`]:null,
   scene.remeshDeviation?["再メッシュ化 TOAずれ(平均)",`${fmt(scene.remeshDeviation.toaMeanAbsDeltaMs,3)} ms`]:null,
+  scene.gsDeviation?["3DGS Soft Hit TOAずれ(平均)",`${fmt(scene.gsDeviation.toaMeanAbsDeltaMs,3)} ms`]:null,
  ].filter(Boolean);
  const legend=KEYS.filter(k=>scene.engines[k]).map(k=>`<span><i style="background:${C[k]}"></i>${L[k]}</span>`).join("");
  const rows=[
-  ["経路数",...KEYS.map(k=>e[k]?e[k].paths:null),null],
-  ["直接音TOA (ms)",...KEYS.map(k=>e[k]?e[k].directToaMs:null),scene.remeshDeviation?.directToaDeltaMs],
-  ["C50 (dB)",...KEYS.map(k=>e[k]?e[k].C50_dB:null),scene.remeshDeviation?.C50DeltaDb],
-  ["C80 (dB)",...KEYS.map(k=>e[k]?e[k].C80_dB:null),scene.remeshDeviation?.C80DeltaDb],
-  ["RT60 (s)",...KEYS.map(k=>e[k]?e[k].RT60_s:null),scene.remeshDeviation?.RT60DeltaS],
+  ["経路数",...KEYS.map(k=>e[k]?e[k].paths:null),scene.remeshDeviation?.pathCountDelta,scene.gsDeviation?.pathCountDelta],
+  ["直接音TOA (ms)",...KEYS.map(k=>e[k]?e[k].directToaMs:null),scene.remeshDeviation?.directToaDeltaMs,scene.gsDeviation?.directToaDeltaMs],
+  ["C50 (dB)",...KEYS.map(k=>e[k]?e[k].C50_dB:null),scene.remeshDeviation?.C50DeltaDb,scene.gsDeviation?.C50DeltaDb],
+  ["C80 (dB)",...KEYS.map(k=>e[k]?e[k].C80_dB:null),scene.remeshDeviation?.C80DeltaDb,scene.gsDeviation?.C80DeltaDb],
+  ["RT60 (s)",...KEYS.map(k=>e[k]?e[k].RT60_s:null),scene.remeshDeviation?.RT60DeltaS,scene.gsDeviation?.RT60DeltaS],
+  ["TOAずれ 平均 (ms)",null,null,null,scene.remeshDeviation?.toaMeanAbsDeltaMs,scene.gsDeviation?.toaMeanAbsDeltaMs],
  ];
  const bandHead=data.bandsHz.map(hz=>hz>=1000?(hz/1000)+"k":hz).join("/");
- sec.innerHTML=`<h2>${scene.label}</h2><p class="desc">${scene.description} — TOA対応: 3DGS×再構成メッシュ ${scene.matches.gsVsMesh.matched}経路一致（±${scene.matches.gsVsMesh.toleranceMs} ms）${scene.matches.meshVsAnalytic?`、再構成×解析メッシュ ${scene.matches.meshVsAnalytic.matched}一致`:""}${scene.remeshDeviation?`。再メッシュ化による帯域エネルギーずれ [${bandHead} Hz] = [${scene.remeshDeviation.bandDeltaDb.join(", ")}] dB`:""}</p>
+ sec.innerHTML=`<${tag}>${scene.label}</${tag}><p class="desc">${scene.description} — TOA対応: 3DGS×再構成メッシュ ${scene.matches.gsVsMesh.matched}経路一致（±${scene.matches.gsVsMesh.toleranceMs} ms）${scene.matches.meshVsAnalytic?`、再構成×解析メッシュ ${scene.matches.meshVsAnalytic.matched}一致`:""}${scene.matches.gsVsAnalytic?`、3DGS×解析メッシュ ${scene.matches.gsVsAnalytic.matched}一致`:""}${scene.remeshDeviation?`。帯域エネルギーずれ [${bandHead} Hz]: Δ再メッシュ = [${scene.remeshDeviation.bandDeltaDb.join(", ")}] dB${scene.gsDeviation?` / Δ3DGS = [${scene.gsDeviation.bandDeltaDb.join(", ")}] dB`:""}`:""}</p>
  <div class="cards">${cards.map(([k,v])=>`<div class="card"><b>${v}</b><span>${k}</span></div>`).join("")}</div>
  ${scene.display?`<div class="viewers">
   <div class="viewer-pane"><h3>3DGS スプラット点群（クラスタ色、${scene.display.points.shown.toLocaleString()} / ${scene.display.points.total.toLocaleString()} 点）</h3><canvas class="viewer"></canvas></div>
   <div class="viewer-pane"><h3>再構成メッシュ（表示用間引き ${scene.display.mesh.shownFaces.toLocaleString()} / ${scene.display.mesh.totalFaces.toLocaleString()} 面）</h3><canvas class="viewer"></canvas></div>
  </div>
- <p class="viewer-hint">ドラッグ: 回転 · Shift+ドラッグ: 移動 · ホイール: ズーム（左右のビューは連動）</p>`:""}
+ <p class="viewer-hint">ドラッグ: 回転 · Shift+ドラッグ: 移動 · ホイール: ズーム（左右のビューは連動） · Near clip: <input type="range" class="near-clip" min="0" max="95" value="0" style="vertical-align:middle;width:140px"> <output class="near-clip-value">0%</output></p>`:""}
  <div class="legend">${legend}</div><div class="charts"></div>
- <div class="table-wrap"><table><thead><tr><th>指標</th><th>${L.gs}</th><th>${L.axMesh}</th><th>${L.axAnalytic}</th><th>Δ再メッシュ化（再構成−解析)</th></tr></thead><tbody>${
-  rows.map(([label,a,b,c,d])=>`<tr><td>${label}</td><td>${a==null?"—":typeof a==="number"?fmt(a):a}</td><td>${b==null?"—":fmt(b)}</td><td>${c==null?"—":fmt(c)}</td><td>${d==null?"—":fmt(d,3)}</td></tr>`).join("")
+ <div class="table-wrap"><table><thead><tr><th>指標</th><th>${L.gs}</th><th>${L.axMesh}</th><th>${L.axAnalytic}</th><th>Δ再メッシュ化（再構成−解析）</th><th>Δ3DGS Soft Hit（3DGS−解析）</th></tr></thead><tbody>${
+  rows.map(([label,a,b,c,d,g])=>{const dv=v=>v==null?"—":Number.isInteger(v)?v:fmt(v,3);return`<tr><td>${label}</td><td>${a==null?"—":typeof a==="number"?fmt(a):a}</td><td>${b==null?"—":fmt(b)}</td><td>${c==null?"—":fmt(c)}</td><td>${dv(d)}</td><td>${dv(g)}</td></tr>`}).join("")
  }</tbody></table></div>`;
- root.append(sec);
+ container.append(sec);
  const holder=sec.querySelector(".charts");
  for(const[title,fn]of[["Impulse Response（正規化包絡）",waveChart],["Schroederエネルギー減衰",edcChart],["スペクトル（1/6oct平滑・ピーク基準）",specChart]]){
-  const wrap=document.createElement("div");wrap.className="chart-wrap";
-  wrap.innerHTML=`<h3>${title}</h3>`;holder.append(wrap);fn(wrap,scene);
+  const cw=document.createElement("div");cw.className="chart-wrap";
+  cw.innerHTML=`<h3>${title}</h3>`;holder.append(cw);fn(cw,scene);
  }
  setupViewers(sec,scene);
+}
+// シーン描画: 細柱の森バリアントは「2d)」の位置に1つの統合セクションとして
+// まとめ、半径スイープの図表を常時表示、各バリアントの詳細はトグルで開閉。
+let thinRendered=false;
+for(const scene of data.scenes){
+ if(scene.pillarRadiusM!=null){
+  if(thinRendered)continue;
+  thinRendered=true;
+  const variants=data.scenes.filter(s=>s.pillarRadiusM!=null);
+  const sec=document.createElement("section");
+  sec.innerHTML=`<h2>2d) 細柱の森（L字室、半径スイープ ${variants.length}バリアント）</h2>
+  <p class="desc">L字室に細円柱29本（千鳥配置、共通レイアウト）を立て、柱半径 r のみを ${Math.max(...variants.map(s=>s.pillarRadiusM)).toFixed(2)}→${Math.min(...variants.map(s=>s.pillarRadiusM)).toFixed(2)} m の 0.01 m 刻みで変化させた。横軸 r の各図は再構成（TSDF融合＋マーチング四面体）の劣化遷移を示す: 破線は直径がTSDF帯域（3voxel=0.15 m）と一致する r=0.075。柱が細いほど再構成は肥大・破綻して経路を失い、スプラット表現（3DGS、間隔r/2・σ=r/3.5で半径に自動追従）は解析メッシュ解に収束する。</p>`;
+  root.append(sec);
+  renderSweep(sec);
+  const det=document.createElement("details");
+  det.className="variants";
+  det.innerHTML=`<summary>各バリアント（${variants.length}件）の詳細 — 3Dビュワー・IR・減衰・スペクトル・指標表</summary>`;
+  sec.append(det);
+  for(const s of variants)renderScene(s,det,"h3");
+  continue;
+ }
+ renderScene(scene,root,"h2");
 }
 function setupViewers(sec,scene){
  const disp=scene.display;if(!disp)return;
  const canvases=[...sec.querySelectorAll("canvas.viewer")];if(canvases.length<2)return;
- const state={yaw:-.72,pitch:.5,zoom:1,panX:0,panY:0,drag:false,shifted:false,lastX:0,lastY:0};
+ const state={yaw:-.72,pitch:.5,zoom:1,panX:0,panY:0,drag:false,shifted:false,lastX:0,lastY:0,nearClip:0};
  const center=disp.bounds.min.map((v,i)=>(v+disp.bounds.max[i])/2);
  const span=Math.max(...disp.bounds.max.map((v,i)=>v-disp.bounds.min[i]));
  const ctxs=canvases.map(c=>c.getContext("2d",{alpha:false}));
@@ -499,10 +667,12 @@ function setupViewers(sec,scene){
   const s=Math.min(rect.width,rect.height)*.62/span*state.zoom,q=1/(1+rz/(span*3.2));
   return[rect.width/2+state.panX+rx*s*q,rect.height/2+state.panY+ry*s*q,rz];
  }
+ const clipDepth=()=>state.nearClip>0?span*(2*state.nearClip-1):-Infinity;
  function drawPoints(){
   const ctx=ctxs[0],rect=canvases[0].getBoundingClientRect(),r=rotation();
   ctx.fillStyle="#0a0e0d";ctx.fillRect(0,0,rect.width,rect.height);
-  const order=[];for(let i=0;i<P.length;i++){const p=proj(P[i],r,rect);order.push([p[2],i,p])}
+  const clip=clipDepth();
+  const order=[];for(let i=0;i<P.length;i++){const p=proj(P[i],r,rect);if(p[2]<clip)continue;order.push([p[2],i,p])}
   order.sort((a,b)=>b[0]-a[0]);
   const s=Math.max(1.2,Math.min(4,2.2*state.zoom));
   for(const[,i,p]of order){ctx.fillStyle=pointColor.get(disp.points.cluster[i]);ctx.fillRect(p[0]-s/2,p[1]-s/2,s,s)}
@@ -510,10 +680,11 @@ function setupViewers(sec,scene){
  function drawMesh(){
   const ctx=ctxs[1],rect=canvases[1].getBoundingClientRect(),r=rotation();
   ctx.fillStyle="#0a0e0d";ctx.fillRect(0,0,rect.width,rect.height);
+  const clip=clipDepth();
   const pv=new Array(V.length);
   for(let i=0;i<V.length;i++)pv[i]=proj(V[i],r,rect);
-  const order=new Array(F.length);
-  for(let i=0;i<F.length;i++){const f=F[i];order[i]=[(pv[f[0]][2]+pv[f[1]][2]+pv[f[2]][2])/3,i]}
+  const order=[];
+  for(let i=0;i<F.length;i++){const f=F[i];const d=(pv[f[0]][2]+pv[f[1]][2]+pv[f[2]][2])/3;if(d<clip)continue;order.push([d,i])}
   order.sort((a,b)=>b[0]-a[0]);
   for(const[,i]of order){
    const f=F[i],n=normals[i];
@@ -536,8 +707,22 @@ function setupViewers(sec,scene){
   c.addEventListener("pointerup",()=>state.drag=false);
   c.addEventListener("wheel",e=>{e.preventDefault();state.zoom=Math.max(.3,Math.min(5,state.zoom*Math.exp(-e.deltaY*.001)));draw()},{passive:false});
  }
+ const clipInput=sec.querySelector("input.near-clip");
+ if(clipInput){
+  const clipValue=sec.querySelector("output.near-clip-value");
+  clipInput.addEventListener("input",()=>{
+   state.nearClip=Number(clipInput.value)/100;
+   if(clipValue)clipValue.value=clipInput.value+"%";
+   draw();
+  });
+ }
  canvases.forEach(fit);draw();
  window.addEventListener("resize",()=>{canvases.forEach(fit);draw()});
+ // 閉じた<details>内ではcanvasサイズが0になるため、開いたときに再フィット。
+ const details=sec.closest("details");
+ if(details)details.addEventListener("toggle",()=>{
+  if(details.open){canvases.forEach(fit);draw();}
+ });
 }
 </script></body></html>
 '''

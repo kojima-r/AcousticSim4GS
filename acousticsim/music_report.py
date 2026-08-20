@@ -22,8 +22,8 @@ from .acoustics import receiver_rir
 from .data import SimulationConfig
 from .receivers import make_receiver
 from .scenes import (
-    combined_shoebox_gaussians, cylinder_room_gaussians, shoebox_gaussians,
-    sphere_gaussians,
+    baffle_room_gaussians, combined_shoebox_gaussians, cylinder_room_gaussians,
+    shoebox_gaussians, sphere_gaussians,
 )
 from .simulator import AcousticSimulator
 
@@ -53,6 +53,12 @@ SCENES = (
         "L字室に円柱17本（半径0.20 m、千鳥配置）。一部の音源方位は柱越しになり、"
         "遮蔽・柱間拡散を含む定位条件。",
         cylinder_room_gaussians, (1.75, 2.30, 1.5), 1.5,
+    ),
+    (
+        "baffle-room", "2c) 薄板スクリーン付き長方形室",
+        "長方形室に厚さ0.06 mの薄板スラット4枚のスクリーン（中央ギャップ0.4 m）。"
+        "音源リングは全てスクリーン手前側にあり、スクリーンは反射・遮蔽体として働く。",
+        baffle_room_gaussians, (1.6, 2.5, 1.5), 1.2,
     ),
     (
         "sphere", "3) 球面室",
@@ -346,7 +352,7 @@ th{color:var(--text);font-weight:600}td:first-child,th:first-child{text-align:le
 </style></head><body><main>
 <p class="eyebrow">Surface-Aligned Gaussian Soft Hit</p>
 <h1>MUSIC音源定位誤差の評価</h1>
-<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <b>MUSIC定位</b> / <a href="mesh-comparison.html">メッシュ再構成</a></p>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <b>MUSIC定位</b> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a></p>
 <p class="lead" id="lead"></p>
 <div id="sections"></div>
 <p class="note" id="footNote"></p>

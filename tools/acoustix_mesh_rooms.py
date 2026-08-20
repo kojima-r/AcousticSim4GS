@@ -92,10 +92,8 @@ def main() -> None:
             ),
             "ir": ir.tolist(),
         })
-        print(
-            f"{scene['id']}: {len(traced['distances'])} paths, "
-            f"direct {min(arrivals):.2f} ms"
-        )
+        direct = f"{min(arrivals):.2f} ms" if arrivals else "—（経路なし）"
+        print(f"{scene['id']}: {len(traced['distances'])} paths, direct {direct}")
 
     bundle = {
         "schemaVersion": 1,

@@ -34,7 +34,7 @@ class ClusterReportTests(unittest.TestCase):
         ids = [scene["id"] for scene in bundle["scenes"]]
         self.assertEqual(
             ids,
-            ["rectangle", "combined-rectangles", "cylinder-room", "sphere", "sphere-hifi"],
+            ["rectangle", "combined-rectangles", "cylinder-room", "baffle-room", "sphere", "sphere-hifi"],
         )
         sphere = next(s for s in bundle["scenes"] if s["id"] == "sphere")
         hifi = next(s for s in bundle["scenes"] if s["id"] == "sphere-hifi")
@@ -45,7 +45,7 @@ class ClusterReportTests(unittest.TestCase):
                 bundle, Path(tmp) / "r.json", Path(tmp) / "r.html",
             )
             saved = json.loads(json_path.read_text())
-            self.assertEqual(len(saved["scenes"]), 5)
+            self.assertEqual(len(saved["scenes"]), 6)
             html = html_path.read_text()
             self.assertNotIn("__DATA__", html)
             self.assertIn("sphere-hifi", html)

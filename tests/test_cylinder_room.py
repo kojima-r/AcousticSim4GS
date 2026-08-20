@@ -122,5 +122,44 @@ class SelfOcclusionClipTests(unittest.TestCase):
         self.assertGreater(int((~with_clip).sum()), 0)
 
 
+class ThinPillarForestTests(unittest.TestCase):
+    def test_layout_constraints_hold_for_largest_radius(self):
+        import math
+        from acousticsim.scenes import THIN_PILLAR_POSITIONS, THIN_PILLAR_RADII
+        self.assertEqual(len(THIN_PILLAR_POSITIONS), 29)
+        # Uniform 0.01 m sweep from 0.15 down to 0.06.
+        self.assertEqual(len(THIN_PILLAR_RADII), 10)
+        self.assertEqual(THIN_PILLAR_RADII[0], 0.15)
+        self.assertEqual(THIN_PILLAR_RADII[-1], 0.06)
+        steps = {
+            round(a - b, 3)
+            for a, b in zip(THIN_PILLAR_RADII, THIN_PILLAR_RADII[1:])
+        }
+        self.assertEqual(steps, {0.01})
+        r = max(THIN_PILLAR_RADII)
+        source, receiver = (1.2, 1.5), (5.4, 5.2)
+        for index, (x, y) in enumerate(THIN_PILLAR_POSITIONS):
+            # Clear of the source->receiver direct line.
+            dx, dy = receiver[0] - source[0], receiver[1] - source[1]
+            t = max(0., min(1., ((x - source[0]) * dx + (y - source[1]) * dy)
+                            / (dx * dx + dy * dy)))
+            gap = math.hypot(x - (source[0] + t * dx), y - (source[1] + t * dy))
+            self.assertGreater(gap, r + .2)
+            # Clear of every other pillar at the largest radius.
+            for ox, oy in THIN_PILLAR_POSITIONS[index + 1:]:
+                self.assertGreater(math.hypot(x - ox, y - oy), 2 * r + .3)
+
+    def test_variants_build_with_radius_scaled_splats(self):
+        from acousticsim.scenes import THIN_PILLAR_RADII, thin_pillar_room_gaussians
+        for radius in (THIN_PILLAR_RADII[0], THIN_PILLAR_RADII[-1]):
+            surface = thin_pillar_room_gaussians(spacing=.30, seed=7, radius=radius)
+            self.assertEqual(
+                int(torch.unique(surface.cluster).numel()), 8 + 6 * 29,
+            )
+            pillar = surface.cluster >= 9
+            sigma = torch.sqrt(surface.variances[pillar].mean(-1))
+            self.assertLessEqual(float(sigma.max()), radius / 3.5 + 1e-6)
+
+
 if __name__ == "__main__":
     unittest.main()

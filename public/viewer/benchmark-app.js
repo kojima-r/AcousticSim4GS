@@ -14,7 +14,7 @@
   const state = {
     yaw: -.72, pitch: .50, zoom: 1, panX: 0, panY: 0,
     drag: false, shifted: false, lastX: 0, lastY: 0,
-    selected: 0, density: .7, pulse: 0,
+    selected: 0, density: .7, nearClip: 0, pulse: 0,
   };
   let data = scenes[0];
   let center = [0, 0, 0];
@@ -133,13 +133,21 @@
     return true;
   }
 
+  function clipDepth() {
+    // Near clipping: hide splats closer to the camera than this depth so
+    // the room interior stays visible. 0% keeps everything.
+    return state.nearClip > 0 ? span * (2 * state.nearClip - 1) : -Infinity;
+  }
+
   function gaussians() {
     if (!document.getElementById("showGaussians").checked) return;
     const gaussian = data.gaussians;
     const step = Math.max(1, Math.round(1 / Math.max(.01, state.density)));
+    const clip = clipDepth();
     const order = [];
     for (let index = 0; index < gaussian.centers.length; index += step) {
       const projected = project(gaussian.centers[index]);
+      if (projected[2] < clip) continue;
       order.push([projected[2], index, projected]);
     }
     const detailed = document.getElementById("gaussianMode").value === "detailed";
@@ -156,6 +164,7 @@
     if (document.getElementById("showNormals").checked) {
       for (let index = 0; index < gaussian.centers.length; index += Math.max(step, 12)) {
         const point = gaussian.centers[index], normal = gaussian.normals[index];
+        if (project(point)[2] < clip) continue;
         line([point, point.map((value, axis) => value + normal[axis] * .15)], "#64837a", .7);
       }
     }
@@ -266,6 +275,11 @@
     document.getElementById("pathList").addEventListener("click", event => {
       const item = event.target.closest(".path-item");
       if (item) selectPath(Number(item.dataset.path));
+    });
+    const nearClip = document.getElementById("nearClip");
+    nearClip.addEventListener("input", () => {
+      state.nearClip = Number(nearClip.value) / 100;
+      document.getElementById("nearClipValue").value = nearClip.value + "%";
     });
     const density = document.getElementById("density");
     density.addEventListener("input", () => {

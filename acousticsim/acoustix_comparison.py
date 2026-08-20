@@ -29,7 +29,8 @@ import torch
 from .acoustics import acoustic_metrics
 from .data import SimulationConfig
 from .scenes import (
-    combined_shoebox_gaussians, cylinder_room_gaussians, shoebox_gaussians,
+    baffle_room_gaussians, combined_shoebox_gaussians, cylinder_room_gaussians,
+    shoebox_gaussians,
     sphere_gaussians,
 )
 from .simulator import MAX_REFLECTION_ORDER, AcousticSimulator
@@ -46,6 +47,7 @@ ROOM_BUILDERS = {
     "rectangle": shoebox_gaussians,
     "combined-rectangles": combined_shoebox_gaussians,
     "cylinder-room": cylinder_room_gaussians,
+    "baffle-room": baffle_room_gaussians,
     "sphere": sphere_gaussians,
 }
 
@@ -62,6 +64,9 @@ HIFI_SETTINGS = {
     # (110*109^(order-1)) caps the image-source order well below the box
     # rooms; order 4 already enumerates ~142M candidate sequences.
     "cylinder-room": {"max_order": 4},
+    # 14 clusters (6 walls + 4 slats x 2 faces): order 7 enumerates ~67M
+    # candidate sequences, comparable to the other rooms' budgets.
+    "baffle-room": {"max_order": 7},
     "sphere": {
         "max_order": 4,
         "builder": {"azimuth_clusters": 16, "elevation_clusters": 6},
@@ -94,7 +99,7 @@ def _envelope(ir: torch.Tensor, sample_rate: int) -> list[dict]:
 def _schroeder_db(ir: torch.Tensor, sample_rate: int) -> list[dict]:
     energy = ir.square()
     edc = torch.flip(torch.cumsum(torch.flip(energy, [0]), 0), [0])
-    edc = 10 * torch.log10((edc / edc.max()).clamp_min(1e-12))
+    edc = 10 * torch.log10((edc / edc.max().clamp_min(1e-20)).clamp_min(1e-12))
     shown = min(ir.numel(), int(DISPLAY_MS / 1000 * sample_rate))
     step = max(1, shown // EDC_POINTS)
     idx = torch.arange(0, shown, step)
@@ -246,7 +251,12 @@ def run_comparison(
     tof = None
     for ax_room in acoustix["rooms"]:
         room_id = ax_room["id"]
-        builder = ROOM_BUILDERS[room_id]
+        builder = ROOM_BUILDERS.get(room_id)
+        if builder is None or room_id not in hifi_settings:
+            # Rooms measured only for other reports (e.g. the mesh
+            # reconstruction comparison's baffle room) are skipped here.
+            print(f"{ax_room['label']}: IR比較の対象外のためスキップ")
+            continue
         surface = builder(spacing=spacing, device=device, seed=seed)
         simulator = AcousticSimulator(surface, bands, config)
         source = torch.tensor(ax_room["source"], device=device)
@@ -439,7 +449,7 @@ th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-size:11
 </style></head><body><main>
 <div class="eyebrow">AcousticSim4GS × AcoustiX</div>
 <h1>3DGS Soft Hit と<br>AcoustiXのIR比較</h1>
-<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <b>AcoustiX比較</b> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a></p>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <b>AcoustiX比較</b> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a></p>
 <p class="lead">同一形状の3室（長方形・L字・球面）・同一音源/受音点・同等材料（振幅反射率 <span id="refl"></span>）で、3DGS Surface-Aligned Gaussian Soft Hit方式のImpulse Responseと、メッシュ幾何を用いる音響レイトレーシングシミュレータ <b>AcoustiX</b>（Sionna RTベース、NeurIPS'24 AVR）を比較した。各エンジン2条件の計4系列: 3DGSは<b>基準</b>（最大3次反射・鏡面のみ）と<b>高精細</b>（部屋別に反射次数を引き上げて画像法を列挙し、さらに確率的散乱レイによる拡散反射を加えた設定。各室の表「最大反射次数」参照）、AcoustiXは<b>一致条件</b>（3DGS基準と同じ最大3次反射・音速343 m/s・散乱/ノイズ無効）と<b>標準設定</b>（AcoustiX既定のmax_depth 10・50kレイ・散乱/ノイズ/反射符号ランダム化・音速343.8 m/s。IR長のみ0.5 sに延長）。波形・減衰・スペクトルは各系列のピークで正規化。</p>
 <div id="rooms"></div>
 <h2 id="tof-title"></h2>

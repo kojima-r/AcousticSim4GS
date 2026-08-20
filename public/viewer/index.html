@@ -15,6 +15,7 @@
         <small>Surface-aligned Gaussian ray viewer</small>
       </div></div>
       <div class="top-actions">
+        <a class="report-link" href="alg-report.html">アルゴリズム</a>
         <a class="report-link" href="density-report.html">密度・透過率</a>
         <a class="report-link" href="ablation-report.html">アブレーション</a>
         <a class="report-link" href="acoustix-comparison.html">AcoustiX比較</a>
@@ -22,6 +23,7 @@
         <a class="report-link" href="receiver-report.html">受音伝達関数</a>
         <a class="report-link" href="music-report.html">MUSIC定位</a>
         <a class="report-link" href="mesh-comparison.html">メッシュ再構成</a>
+        <a class="report-link" href="hmc-report.html">HMC推定</a>
         <div class="status"><i></i><span id="statusText">scene ready</span></div>
       </div>
     </header>
@@ -58,6 +60,7 @@
         <label class="toggle"><input id="showRays" type="checkbox" checked><span></span>Acoustic paths</label>
         <label class="toggle"><input id="animatePulse" type="checkbox" checked><span></span>Propagation pulse</label>
         <label class="range-row">Point density <input id="density" type="range" min="5" max="100" value="70"><output id="densityValue">70%</output></label>
+        <label class="range-row">Near clip <input id="nearClip" type="range" min="0" max="95" value="0"><output id="nearClipValue">0%</output></label>
       </section>
       <section class="benchmark-section">
         <div class="section-title"><h2>Benchmark</h2><span id="benchmarkConditions">—</span></div>

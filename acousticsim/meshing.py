@@ -268,6 +268,47 @@ def cylinder_room_sdf(cylinders=None, height: float = 3.) -> callable:
     return sdf
 
 
+def baffle_room_sdf(
+    baffles=None, plane_x: float | None = None,
+    thickness: float | None = None, height: float = 3.,
+    dimensions=(6., 5., 3.),
+) -> callable:
+    """|distance| to the union surface of the shoebox walls and thin slats.
+
+    Air = inside the box and outside every slat; the surface is the zero
+    level of ``min(box_signed, min_i(slab_exterior_i))``.
+    """
+    if baffles is None:
+        from .scenes import BAFFLE_LAYOUT, BAFFLE_PLANE_X, BAFFLE_THICKNESS
+        baffles = BAFFLE_LAYOUT
+        plane_x = BAFFLE_PLANE_X if plane_x is None else plane_x
+        thickness = BAFFLE_THICKNESS if thickness is None else thickness
+    size = torch.tensor(dimensions)
+
+    def sdf(points: Tensor) -> Tensor:
+        room = torch.minimum(points, size.to(points.dtype)[None] - points).amin(-1)
+        combined = room
+        for y0, y1 in baffles:
+            centre = torch.tensor([
+                plane_x, (y0 + y1) / 2, height / 2,
+            ], dtype=points.dtype)
+            half = torch.tensor([
+                thickness / 2, (y1 - y0) / 2, height / 2,
+            ], dtype=points.dtype)
+            q = (points - centre[None]).abs() - half[None]
+            outside = q.clamp_min(0).norm(dim=-1) + q.amax(-1).clamp_max(0)
+            combined = torch.minimum(combined, outside)
+        return combined.abs()
+    return sdf
+
+
+def thin_pillar_room_sdf(radius: float = 0.06, height: float = 3.) -> callable:
+    """|distance| to the L-room walls and the thin-pillar forest."""
+    from .scenes import THIN_PILLAR_POSITIONS
+    cylinders = tuple((x, y, radius) for x, y in THIN_PILLAR_POSITIONS)
+    return cylinder_room_sdf(cylinders=cylinders, height=height)
+
+
 def sphere_sdf(radius: float = 2., center=(3., 3., 3.)) -> callable:
     def sdf(points: Tensor) -> Tensor:
         offset = points - torch.tensor(center, dtype=points.dtype)[None]

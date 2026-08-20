@@ -13,6 +13,10 @@ class MeshComparisonTests(unittest.TestCase):
         cls.mesh_dir = Path(cls.tmp.name) / "meshes"
         cls.manifest = export_meshes(
             cls.mesh_dir, spz_path=None, spacing=.5, voxel=.15,
+            scene_ids=[
+                "rectangle", "combined-rectangles", "cylinder-room",
+                "thin-pillar-r15", "thin-pillar-r06", "baffle-room", "sphere",
+            ],
         )
 
     @classmethod
@@ -20,14 +24,17 @@ class MeshComparisonTests(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_export_writes_manifest_and_plys(self):
-        self.assertEqual(len(self.manifest["scenes"]), 4)
+        self.assertEqual(len(self.manifest["scenes"]), 7)
         for scene in self.manifest["scenes"]:
             self.assertTrue(Path(scene["ply"]).exists())
             self.assertIsNotNone(scene["geometryError"])
-            self.assertLess(scene["geometryError"]["rmsM"], .2)
+            # Thin features are voxel-limited at the coarse test voxel; the
+            # production run (voxel .05) is where their failure is measured.
+            limit = .6 if scene["id"].startswith("thin-pillar") else .2
+            self.assertLess(scene["geometryError"]["rmsM"], limit)
             self.assertGreater(scene["meshStats"]["faces"], 100)
         saved = json.loads((self.mesh_dir / "manifest.json").read_text())
-        self.assertEqual(len(saved["scenes"]), 4)
+        self.assertEqual(len(saved["scenes"]), 7)
 
     def test_report_with_synthetic_acoustix_results(self):
         # Fabricate a minimal AcoustiX mesh-run payload so the report path
