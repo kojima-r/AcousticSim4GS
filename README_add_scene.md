@@ -5,7 +5,7 @@
 L字室に床から天井までの円柱3本を立てた室）を追加したときの変更をそのまま
 参照できます。
 
-## 1. シーンビルダーの実装（`acousticsim/scenes.py`）
+## 1. シーンビルダーの実装（`acousticsim/core/scenes.py`）
 
 `GaussianSurface` を返すビルダー関数を追加します。既存ビルダーと同じ
 シグネチャ（`spacing, bands, device, dtype, gap_probability, seed,
@@ -35,12 +35,12 @@ gaussian_sigma`）を持たせると、全レポートの走査系（密度ス�
 
 | ファイル | 登録先 | 備考 |
 |---|---|---|
-| `acousticsim/comparison_benchmark.py` | `run_comparison_benchmark()` の `scenarios` | ビュワー(scene-data.js)のシーン切替に反映 |
-| `acousticsim/density_benchmark.py` | `SCENES`（id, ラベル, ビルダー, 透過測定原点） | 原点は表面から離れた室内点 |
-| `acousticsim/ablation_benchmark.py` | `SCENES`（+音源/受音点） | 全アブレーション軸に載る |
-| `acousticsim/cluster_report.py` | `build_report()` の `scenes` | クラスタ色分け表示 |
-| `acousticsim/mesh_comparison.py` | `PROCEDURAL_SCENES`（+解析SDF） | 下記4参照 |
-| `acousticsim/acoustix_comparison.py` | `ROOM_BUILDERS` と `HIFI_SETTINGS` | 高精細の最大次数はクラスタ数から決める（26クラスタ→5次） |
+| `acousticsim/benchmark/comparison_benchmark.py` | `run_comparison_benchmark()` の `scenarios` | ビュワー(scene-data.js)のシーン切替に反映 |
+| `acousticsim/benchmark/density_benchmark.py` | `SCENES`（id, ラベル, ビルダー, 透過測定原点） | 原点は表面から離れた室内点 |
+| `acousticsim/benchmark/ablation_benchmark.py` | `SCENES`（+音源/受音点） | 全アブレーション軸に載る |
+| `acousticsim/report/cluster_report.py` | `build_report()` の `scenes` | クラスタ色分け表示 |
+| `acousticsim/report/mesh_comparison.py` | `PROCEDURAL_SCENES`（+解析SDF） | 下記4参照 |
+| `acousticsim/report/acoustix_comparison.py` | `ROOM_BUILDERS` と `HIFI_SETTINGS` | 高精細の最大次数はクラスタ数から決める（26クラスタ→5次） |
 | `tools/acoustix_rooms.py` | `ROOMS` と `MESH_BUILDERS`（解析メッシュ生成） | 下記3参照 |
 
 対応するテストのシーン一覧・件数のアサーション
@@ -51,12 +51,12 @@ gaussian_sigma`）を持たせると、全レポートの走査系（密度ス�
 
 このスクリプトは torch の無い `acoustix` conda 環境で動くため、
 `acousticsim` パッケージを import できません。ジオメトリ定数
-（円柱室では `CYLINDERS`）は **`acousticsim/scenes.py` 側の定数と
+（円柱室では `CYLINDERS`）は **`acousticsim/core/scenes.py` 側の定数と
 手動で同期**させ、numpy で三角形メッシュを生成する
 `MESH_BUILDERS` エントリを追加します（円柱は側面チューブメッシュ、
 床・天井は部屋側の面で閉じる）。
 
-## 4. メッシュ再構成レポート用の解析SDF（`acousticsim/meshing.py`）
+## 4. メッシュ再構成レポート用の解析SDF（`acousticsim/core/meshing.py`）
 
 再メッシュ化の幾何誤差測定には、頂点→真の表面距離を返す解析SDF
 （`|signed|`）が必要です。空気領域の符号付き関数を組み合わせて作ります
@@ -78,7 +78,7 @@ gaussian_sigma`）を持たせると、全レポートの走査系（密度ス�
 サーバー負荷を確認（`uptime`、目安 load<10）してから README の各コマンドを
 **逐次**実行します（時間系メトリクスの相互汚染防止）。AcoustiX系は
 解析メッシュ（`tools/acoustix_rooms.py`）→ 比較
-（`acousticsim.acoustix_comparison`）、メッシュ再構成系は書き出し→
+（`acousticsim.report.acoustix_comparison`）、メッシュ再構成系は書き出し→
 `tools/acoustix_mesh_rooms.py` → レポート生成の順。最後に `viewer/` の
 変更ファイルを `public/viewer/` へコピーします。
 

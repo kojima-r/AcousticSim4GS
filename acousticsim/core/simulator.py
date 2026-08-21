@@ -515,7 +515,7 @@ class AcousticSimulator:
         """Multi-channel RIR through a receiver transfer function.
 
         ``transfer`` is a ``ReceiverTransferFunction`` (see
-        ``acousticsim.receivers.make_receiver``): mono, parametric 2ch HRTF,
+        ``acousticsim.core.receivers.make_receiver``): mono, parametric 2ch HRTF,
         geometric circular/linear arrays, or a measured HARK transfer
         function such as the 8ch tamago_rectf.
         """

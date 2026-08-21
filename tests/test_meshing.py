@@ -4,11 +4,11 @@ from pathlib import Path
 
 import torch
 
-from acousticsim.meshing import (
+from acousticsim.core.meshing import (
     box_sdf, l_room_sdf, marching_tetrahedra, mesh_stats, mesh_surface_error,
     reconstruct_mesh, sphere_sdf, splat_signed_distance_grid, write_ply,
 )
-from acousticsim.scenes import shoebox_gaussians, sphere_gaussians
+from acousticsim.core.scenes import shoebox_gaussians, sphere_gaussians
 
 
 class MarchingTetrahedraTests(unittest.TestCase):

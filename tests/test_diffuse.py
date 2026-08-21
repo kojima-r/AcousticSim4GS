@@ -6,7 +6,7 @@ from pathlib import Path
 import torch
 
 from acousticsim import AcousticSimulator, SimulationConfig, path_signs
-from acousticsim.scenes import shoebox_gaussians
+from acousticsim.core.scenes import shoebox_gaussians
 
 BANDS = torch.tensor([125., 250., 500., 1000., 2000., 4000.])
 SOURCE = torch.tensor([1.5, 1.2, 1.1])

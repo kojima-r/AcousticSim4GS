@@ -1,7 +1,7 @@
 """Run AcoustiX (Sionna RT) impulse responses for the three benchmark rooms.
 
 Generates triangle meshes for the same geometries as
-``acousticsim.scenes`` (rectangular 6x5x3 m room, L-shaped combined room,
+``acousticsim.core.scenes`` (rectangular 6x5x3 m room, L-shaped combined room,
 radius-2 m sphere), builds AcoustiX-compatible Mitsuba XML scenes, runs the
 AcoustiX ray tracer, and synthesizes impulse responses with the AcoustiX
 sinc-kernel pipeline.
@@ -45,7 +45,7 @@ from pathlib import Path
 
 import numpy as np
 
-# Matches acousticsim.scenes: energy split [absorption, specular, diffuse,
+# Matches acousticsim.core.scenes: energy split [absorption, specular, diffuse,
 # transmission] = [.18, .72, .09, .01] -> amplitude reflection sqrt(.72).
 AMPLITUDE_REFLECTION = math.sqrt(.72)
 SAMPLE_RATE = 48_000
@@ -81,7 +81,7 @@ STANDARD_SETTINGS = {
     "irSeconds": IR_SECONDS,
 }
 
-# Keep in sync with acousticsim.scenes.THIN_PILLAR_RADII.
+# Keep in sync with acousticsim.core.scenes.THIN_PILLAR_RADII.
 THIN_PILLAR_RADII = tuple(round(0.15 - 0.01 * step, 2) for step in range(10))
 
 THIN_PILLAR_ROOMS = tuple(
@@ -191,7 +191,7 @@ def box_mesh(dimensions):
 
 def l_room_mesh(height=3.):
     # Floor plan [0,6]x[0,4] joined to [3,6]x[4,7]; matches
-    # acousticsim.scenes.combined_shoebox_gaussians.
+    # acousticsim.core.scenes.combined_shoebox_gaussians.
     outline = np.array([
         [0, 0], [6, 0], [6, 7], [3, 7], [3, 4], [0, 4],
     ], dtype=np.float64)
@@ -244,7 +244,7 @@ def sphere_mesh(radius=2., center=(3., 3., 3.), rings=48, segments=96):
     return np.array(vertices), np.array(faces, dtype=np.int64)
 
 
-# Keep in sync with acousticsim.scenes.CYLINDER_LAYOUT (this script runs in
+# Keep in sync with acousticsim.core.scenes.CYLINDER_LAYOUT (this script runs in
 # the torch-free acoustix environment and cannot import the package).
 CYLINDERS = (
     (2.36, 0.80, .20), (3.14, 0.80, .20), (3.92, 0.80, .20), (4.70, 0.80, .20),
@@ -255,7 +255,7 @@ CYLINDERS = (
 )
 
 
-# Keep in sync with acousticsim.scenes.BAFFLE_* (torch-free environment).
+# Keep in sync with acousticsim.core.scenes.BAFFLE_* (torch-free environment).
 BAFFLE_PLANE_X = 3.0
 BAFFLE_THICKNESS = 0.06
 BAFFLES = ((0.3, 1.1), (1.5, 2.3), (2.7, 3.5), (3.9, 4.7))
@@ -313,7 +313,7 @@ def cylinder_room_mesh(cylinders=CYLINDERS, height=3., segments=64):
     return np.vstack(vertex_list), np.vstack(face_list)
 
 
-# Keep in sync with acousticsim.scenes.THIN_PILLAR_POSITIONS / _RADII.
+# Keep in sync with acousticsim.core.scenes.THIN_PILLAR_POSITIONS / _RADII.
 THIN_PILLAR_POSITIONS = (
     (0.70, 0.70), (1.44, 0.70), (2.18, 0.70), (2.92, 0.70), (3.66, 0.70),
     (4.40, 0.70), (5.14, 0.70),

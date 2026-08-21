@@ -18,7 +18,7 @@ import torch
 
 Tensor = torch.Tensor
 
-_TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
+_TOOLS_DIR = Path(__file__).resolve().parents[2] / "tools"
 
 
 class ReceiverTransferFunction:

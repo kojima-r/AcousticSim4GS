@@ -6,9 +6,9 @@ import unittest
 
 import torch
 
-from acousticsim.spz import NGSP_MAGIC, SpzFormatError, load_spz
-from acousticsim.viewer import viewer_payload
-from acousticsim.simulator import AcousticSimulator
+from acousticsim.core.spz import NGSP_MAGIC, SpzFormatError, load_spz
+from acousticsim.report.viewer import viewer_payload
+from acousticsim.core.simulator import AcousticSimulator
 
 
 def _fixture_streams():

@@ -1,24 +1,29 @@
-import math
 import unittest
 
 import torch
 
-from acousticsim.hmc_report import (
-    ALPHA_REF, TRUE_ALPHA, TRUE_RHO, ForwardModel, effective_sample_size,
-    hmc_sample, make_log_posterior, unpack,
+from acousticsim.core.calibration import calibrate
+from acousticsim.core.hmc import (
+    ALPHA_REF, TRUE_ALPHA, TRUE_RHO, TRUE_SHARE, ForwardModel, derived_rho,
+    effective_sample_size, hmc_sample, make_log_posterior, material_rows,
+    unpack,
 )
-from acousticsim.acoustics import paths_to_rir
-from acousticsim.data import AcousticPaths, SimulationConfig
-from acousticsim.scenes import shoebox_gaussians
+from acousticsim.core.acoustics import paths_to_rir
+from acousticsim.core.data import AcousticPaths, SimulationConfig
+from acousticsim.core.scenes import shoebox_gaussians
 
 BANDS = torch.tensor([125., 250., 500., 1000., 2000., 4000.])
 
 
-def _direct_rir(model, rho, alpha, scale):
+def _direct_rir(model, reflect, share, alpha, scale):
     """Reference synthesis: rebuild explicit per-path gains on the frozen
     geometry and run them through the real ``paths_to_rir`` pipeline."""
-    gains = scale * model.base \
-        * rho[None, :] ** model.orders[:, None] \
+    diffuse = model.frozen_paths.diffuse_mask()
+    orders = model.orders
+    spec = (reflect * (1 - share))[None, :] ** (orders[:, None] / 2)
+    diff = reflect[None, :] ** (orders[:, None] / 2) * share.sqrt()[None, :]
+    coef = torch.where(diffuse[:, None], diff, spec)
+    gains = scale * model.base * coef \
         * torch.exp(-alpha * model.lengths)[:, None]
     frozen = model.frozen_paths
     paths = AcousticPaths(
@@ -57,6 +62,33 @@ class HmcSamplerTests(unittest.TestCase):
         )
 
 
+class ParameterizationTests(unittest.TestCase):
+    def test_unpack_transforms(self):
+        reflect, share, alpha, scale, sigma = unpack(
+            torch.zeros(15, dtype=torch.float64), 2., 3.,
+        )
+        torch.testing.assert_close(
+            reflect, torch.full((6,), .5, dtype=torch.float64))
+        torch.testing.assert_close(
+            share, torch.full((6,), .5, dtype=torch.float64))
+        self.assertAlmostEqual(float(alpha), ALPHA_REF)
+        self.assertAlmostEqual(float(scale), 2.)
+        self.assertAlmostEqual(float(sigma), 3.)
+
+    def test_material_rows_and_derived_rho(self):
+        reflect = torch.tensor([.81, .72], dtype=torch.float64)
+        share = torch.tensor([1 / 9, 0.], dtype=torch.float64)
+        rows = material_rows(reflect, share)
+        torch.testing.assert_close(
+            rows.sum(-1), torch.ones(2, dtype=torch.float64))
+        torch.testing.assert_close(
+            rows[:, 1], torch.tensor([.72, .72], dtype=torch.float64))
+        torch.testing.assert_close(
+            derived_rho(reflect, share),
+            torch.full((2,), TRUE_RHO, dtype=torch.float64))
+        self.assertEqual(TRUE_SHARE, 0.)
+
+
 class ForwardModelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -71,19 +103,31 @@ class ForwardModelTests(unittest.TestCase):
             cls.config, BANDS, max_order=2,
         )
 
-    def test_configured_parameters_reproduce_simulator_gains(self):
-        # rho=TRUE_RHO, alpha=config default, scale=1 must reproduce the
-        # simulator's own RIR exactly (the base factor undoes them).
-        rho = torch.full((6,), TRUE_RHO, dtype=torch.float64)
-        rir = self.model.rir(rho, torch.tensor(TRUE_ALPHA), torch.tensor(1.))
+    def test_generation_material_reduction(self):
+        # Default material [.18, .72, .09, .01] -> R = .81, d = 1/9, and the
+        # derived specular amplitude matches the AcoustiX-matched sqrt(.72).
+        torch.testing.assert_close(
+            self.model.gen_reflect,
+            torch.full((6,), .81, dtype=torch.float64), atol=1e-6, rtol=0)
+        torch.testing.assert_close(
+            derived_rho(self.model.gen_reflect, self.model.gen_share),
+            torch.full((6,), TRUE_RHO, dtype=torch.float64), atol=1e-6, rtol=0)
+
+    def test_configured_parameters_give_finite_rir(self):
+        rir = self.model.rir(
+            self.model.gen_reflect, self.model.gen_share,
+            torch.tensor(TRUE_ALPHA), torch.tensor(1.),
+        )
         self.assertTrue(torch.isfinite(rir).all())
         self.assertGreater(float(rir.abs().max()), 0)
 
     def test_posterior_gradient_flows_to_all_parameters(self):
-        rho = torch.full((6,), TRUE_RHO, dtype=torch.float64)
-        observed = self.model.rir(rho, torch.tensor(TRUE_ALPHA), torch.tensor(1.))
+        observed = self.model.rir(
+            self.model.gen_reflect, self.model.gen_share,
+            torch.tensor(TRUE_ALPHA), torch.tensor(1.),
+        )
         log_posterior = make_log_posterior(self.model, observed, 1., .01)
-        z = torch.zeros(9, dtype=torch.float64, requires_grad=True)
+        z = torch.zeros(15, dtype=torch.float64, requires_grad=True)
         value = log_posterior(z)
         grad, = torch.autograd.grad(value, z)
         self.assertTrue(torch.isfinite(grad).all())
@@ -91,9 +135,12 @@ class ForwardModelTests(unittest.TestCase):
 
     def test_self_calibration_recovers_reflectivity(self):
         # Observation generated by the forward model itself with known
-        # parameters: a short HMC run must land near them.
-        true_rho = torch.full((6,), .78, dtype=torch.float64)
-        observed = self.model.rir(true_rho, torch.tensor(TRUE_ALPHA), torch.tensor(1.))
+        # parameters: a short HMC run must land near the derived rho.
+        true_reflect = torch.full((6,), .65, dtype=torch.float64)
+        true_share = torch.full((6,), 1 / 9, dtype=torch.float64)
+        true_rho = float(derived_rho(true_reflect, true_share)[0])
+        observed = self.model.rir(
+            true_reflect, true_share, torch.tensor(TRUE_ALPHA), torch.tensor(1.))
         generator = torch.Generator().manual_seed(1)
         observed = observed + .01 * observed.abs().max() * torch.randn(
             observed.shape, generator=generator, dtype=torch.float64,
@@ -101,38 +148,73 @@ class ForwardModelTests(unittest.TestCase):
         sigma_ref = float(.01 * observed.abs().max())
         log_posterior = make_log_posterior(self.model, observed, 1., sigma_ref)
         chain, acceptance, _ = hmc_sample(
-            log_posterior, torch.zeros(9, dtype=torch.float64),
+            log_posterior, torch.zeros(15, dtype=torch.float64),
             warmup=60, samples=90, leapfrog=8, seed=5,
         )
         self.assertGreater(acceptance, .3)
-        rho_mean = torch.sigmoid(chain[:, :6]).mean(0)
-        self.assertLess(float((rho_mean - .78).abs().mean()), .12)
-        alpha_mean = float((torch.exp(chain[:, 6]) * ALPHA_REF).mean())
+        rho_chain = derived_rho(
+            torch.sigmoid(chain[:, :6]), torch.sigmoid(chain[:, 6:12]))
+        self.assertLess(float((rho_chain.mean(0) - true_rho).abs().mean()), .12)
+        alpha_mean = float((torch.exp(chain[:, -3]) * ALPHA_REF).mean())
         self.assertLess(alpha_mean, 5e-3)
 
     def test_frozen_synthesis_matches_direct_paths_to_rir(self):
         # The precomputed order/band/Chebyshev spectra must reproduce the
-        # real paths_to_rir pipeline for band-varying rho and a wide range
-        # of air absorption values (Chebyshev interpolation accuracy).
-        rho = torch.tensor([.9, .85, .8, .75, .7, .65], dtype=torch.float64)
+        # real paths_to_rir pipeline for band-varying material and a wide
+        # range of air absorption values (Chebyshev interpolation accuracy).
+        reflect = torch.tensor([.9, .85, .8, .75, .7, .65], dtype=torch.float64)
+        share = torch.full((6,), .12, dtype=torch.float64)
         scale = torch.tensor(1.3, dtype=torch.float64)
         for alpha in (1e-4, 3e-3, 2e-2):
             alpha = torch.tensor(alpha, dtype=torch.float64)
-            fast = self.model.rir(rho, alpha, scale)
-            reference = _direct_rir(self.model, rho, alpha, scale)
+            fast = self.model.rir(reflect, share, alpha, scale)
+            reference = _direct_rir(self.model, reflect, share, alpha, scale)
             torch.testing.assert_close(
                 fast, reference, rtol=1e-9,
                 atol=1e-11 * float(reference.abs().max()),
             )
 
-    def test_unpack_transforms(self):
-        rho, alpha, scale, sigma = unpack(
-            torch.zeros(9, dtype=torch.float64), 2., 3.,
+
+class CalibrationInterfaceTests(unittest.TestCase):
+    """calibrate() is the MAP counterpart of hmc_sample() on the same
+    log_posterior/z0 interface."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.config = SimulationConfig(
+            rir_seconds=.1, excitation_kernel="acoustix-sinc",
+            fractional_delay="acoustix",
         )
-        torch.testing.assert_close(rho, torch.full((6,), .5, dtype=torch.float64))
-        self.assertAlmostEqual(float(alpha), ALPHA_REF)
-        self.assertAlmostEqual(float(scale), 2.)
-        self.assertAlmostEqual(float(sigma), 3.)
+        surface = shoebox_gaussians(spacing=.4, dtype=torch.float64)
+        cls.model = ForwardModel(
+            surface, torch.tensor([1.2, 1.5, 1.4], dtype=torch.float64),
+            torch.tensor([4.7, 3.6, 1.2], dtype=torch.float64),
+            cls.config, BANDS, max_order=2,
+        )
+
+    def test_calibrate_recovers_parameters_on_synthetic_observation(self):
+        true_reflect = torch.full((6,), .65, dtype=torch.float64)
+        true_share = torch.full((6,), 1 / 9, dtype=torch.float64)
+        true_rho = float(derived_rho(true_reflect, true_share)[0])
+        observed = self.model.rir(
+            true_reflect, true_share, torch.tensor(TRUE_ALPHA), torch.tensor(1.))
+        generator = torch.Generator().manual_seed(2)
+        observed = observed + .01 * observed.abs().max() * torch.randn(
+            observed.shape, generator=generator, dtype=torch.float64,
+        )
+        sigma_ref = float(.01 * observed.abs().max())
+        log_posterior = make_log_posterior(self.model, observed, 1., sigma_ref)
+        z0 = torch.zeros(15, dtype=torch.float64)
+        z_map, losses = calibrate(log_posterior, z0, steps=300)
+        self.assertLess(losses[-1], losses[0])
+        reflect, share, alpha, scale, sigma = unpack(z_map, 1., sigma_ref)
+        rho = derived_rho(reflect, share)
+        self.assertLess(float((rho - true_rho).abs().mean()), .05)
+        self.assertLess(float(alpha), 5e-3)
+        # Same interface: the MAP vector seeds hmc_sample directly.
+        chain, acceptance, _ = hmc_sample(
+            log_posterior, z_map, warmup=30, samples=30, leapfrog=6, seed=3)
+        self.assertGreater(acceptance, .2)
 
 
 class DiffuseForwardModelTests(unittest.TestCase):
@@ -159,26 +241,46 @@ class DiffuseForwardModelTests(unittest.TestCase):
         self.assertTrue(torch.isfinite(self.model.base).all())
 
     def test_diffuse_base_reproduces_traced_gains(self):
-        # Dividing the generation reflectivity/absorption back in must give
+        # Multiplying the generation material/absorption back in must give
         # the simulator's own traced diffuse band gains.
         frozen = self.model.frozen_paths
         mask = frozen.diffuse_mask()
-        regen = TRUE_RHO ** self.model.orders[mask, None] * torch.exp(
-            -self.config.air_absorption * self.model.lengths[mask]
-        )[:, None]
+        regen = (
+            self.model.gen_reflect[None] ** (self.model.orders[mask, None] / 2)
+            * self.model.gen_share.sqrt()[None]
+            * torch.exp(-self.config.air_absorption * self.model.lengths[mask])[:, None]
+        )
         torch.testing.assert_close(
             self.model.base[mask] * regen,
             frozen.band_gains.to(torch.float64)[mask],
         )
 
+    def test_configured_material_reproduces_simulator_rir(self):
+        # At the generation material the diffuse rows reproduce the traced
+        # gains exactly, so fast synthesis == direct synthesis == simulator.
+        fast = self.model.rir(
+            self.model.gen_reflect, self.model.gen_share,
+            torch.tensor(self.config.air_absorption), torch.tensor(1.),
+        )
+        reference = _direct_rir(
+            self.model, self.model.gen_reflect, self.model.gen_share,
+            torch.tensor(self.config.air_absorption),
+            torch.tensor(1., dtype=torch.float64),
+        )
+        torch.testing.assert_close(
+            fast, reference, rtol=1e-9,
+            atol=1e-11 * float(reference.abs().max()),
+        )
+
     def test_frozen_synthesis_matches_direct_with_diffuse(self):
-        # Sign randomization of diffuse paths and the split base must agree
-        # with the real pipeline, not just the specular subset.
-        rho = torch.tensor([.88, .86, .84, .82, .8, .78], dtype=torch.float64)
+        # Sign randomization of diffuse paths and the split spectra must
+        # agree with the real pipeline, not just the specular subset.
+        reflect = torch.tensor([.88, .86, .84, .82, .8, .78], dtype=torch.float64)
+        share = torch.tensor([.05, .08, .11, .14, .17, .2], dtype=torch.float64)
         alpha = torch.tensor(8e-4, dtype=torch.float64)
         scale = torch.tensor(.9, dtype=torch.float64)
-        fast = self.model.rir(rho, alpha, scale)
-        reference = _direct_rir(self.model, rho, alpha, scale)
+        fast = self.model.rir(reflect, share, alpha, scale)
+        reference = _direct_rir(self.model, reflect, share, alpha, scale)
         torch.testing.assert_close(
             fast, reference, rtol=1e-9,
             atol=1e-11 * float(reference.abs().max()),
@@ -186,11 +288,11 @@ class DiffuseForwardModelTests(unittest.TestCase):
 
     def test_gradient_flows_through_diffuse_model(self):
         observed = self.model.rir(
-            torch.full((6,), TRUE_RHO, dtype=torch.float64),
+            self.model.gen_reflect, self.model.gen_share,
             torch.tensor(TRUE_ALPHA), torch.tensor(1.),
         )
         log_posterior = make_log_posterior(self.model, observed, 1., .01)
-        z = torch.zeros(9, dtype=torch.float64, requires_grad=True)
+        z = torch.zeros(15, dtype=torch.float64, requires_grad=True)
         grad, = torch.autograd.grad(log_posterior(z), z)
         self.assertTrue(torch.isfinite(grad).all())
         self.assertTrue((grad.abs() > 0).any())

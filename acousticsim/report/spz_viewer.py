@@ -8,9 +8,9 @@ from pathlib import Path
 
 import torch
 
-from .data import SimulationConfig
-from .simulator import AcousticSimulator
-from .spz import load_spz
+from ..core.data import SimulationConfig
+from ..core.simulator import AcousticSimulator
+from ..core.spz import load_spz
 from .viewer import viewer_payload, write_viewer_data
 
 

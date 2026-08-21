@@ -10,11 +10,11 @@ from pathlib import Path
 
 import torch
 
-from .acoustics import receiver_rir
-from .data import SimulationConfig
-from .receivers import make_receiver
-from .scenes import shoebox_gaussians
-from .simulator import AcousticSimulator
+from ..core.acoustics import receiver_rir
+from ..core.data import SimulationConfig
+from ..core.receivers import make_receiver
+from ..core.scenes import shoebox_gaussians
+from ..core.simulator import AcousticSimulator
 
 BANDS = (125., 250., 500., 1000., 2000., 4000.)
 SOURCE = (1.2, 1.5, 1.4)

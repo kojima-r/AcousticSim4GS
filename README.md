@@ -34,7 +34,9 @@ PyTorchで実装した初期版です。CPU/CUDAで同じAPIを利用できま�
 
 ## ディレクトリ構成
 
-- `acousticsim/` — シミュレーションパッケージ、`tools/` — AcoustiX連携・HARK TF読込
+- `acousticsim/` — シミュレーションパッケージ（`core/`: シミュレーション本体、
+  `benchmark/`: 比較実験、`report/`: レポート・ビュワーデータ出力、`util/`: 補助）、
+  `tools/` — AcoustiX連携・HARK TF読込
 - `data/` — 入力アセット（`sample.spz` など）
 - `results/` — ベンチマーク・レポートの生成物（結果JSON、RIRの`.pt`、
   `mesh-scenes/` の再構成メッシュPLY＋マニフェスト）。各コマンドの既定出力先
@@ -67,7 +69,7 @@ python -m acousticsim.benchmark --device cuda --rays 4096 --repeats 5
 結果JSONと切替可能な4シーンのビューワデータを生成します。
 
 ```bash
-python -m acousticsim.comparison_benchmark \
+python -m acousticsim.benchmark.comparison_benchmark \
   --spz data/sample.spz \
   --device cpu \
   --rays 1024 \
@@ -102,7 +104,7 @@ SPZ面は法線6方向に加えて法線軸位置を2分割し、既定で最大
 点間隔を変え、形状表面へ向けたレイのSoft Hit未検出率を透過率として測定します。
 
 ```bash
-python -m acousticsim.density_benchmark \
+python -m acousticsim.benchmark.density_benchmark \
   --spacings 0.30 0.45 0.60 0.90 1.20 \
   --rays 1024 \
   --ray-batch 64 \
@@ -129,7 +131,7 @@ Soft Hitの支持範囲support σ、法線ゲート幅、最大反射次数、�
 計算時間への影響を測定します。
 
 ```bash
-python -m acousticsim.ablation_benchmark \
+python -m acousticsim.benchmark.ablation_benchmark \
   --device cpu \
   --rays 1024 \
   --ray-batch 64 \
@@ -152,7 +154,7 @@ AcoustiX比較高精細の96分割）・sample.spzの5シーンをタブで切�
 凡例のクラスタをクリックすると表示/非表示を切り替えられます。
 
 ```bash
-python -m acousticsim.cluster_report \
+python -m acousticsim.report.cluster_report \
   --spz data/sample.spz \
   --output-json results/cluster-report-results.json \
   --output-html viewer/cluster-report.html
@@ -195,7 +197,7 @@ transfer = make_receiver(
 到達時間/レベル表）を比較するレポートを生成できます。
 
 ```bash
-python -m acousticsim.receiver_report \
+python -m acousticsim.report.receiver_report \
   --output-json results/receiver-report-results.json \
   --output-html viewer/receiver-report.html
 python -m http.server 8765 --directory viewer   # → /receiver-report.html
@@ -213,7 +215,7 @@ STFT 512/256、音源数1、方位格子1°）で音源方位を推定し、シ�
 補間）の3種で、収録とステアリングベクトルに同一の受音伝達関数を用います。
 
 ```bash
-python -m acousticsim.music_report \
+python -m acousticsim.report.music_report \
   --output-json results/music-report-results.json \
   --output-html viewer/music-report.html
 python -m http.server 8765 --directory viewer   # → /music-report.html
@@ -225,7 +227,7 @@ python -m http.server 8765 --directory viewer   # → /music-report.html
 経ない3DGS Soft Hitを比較します。再構成手法はGeoSVR・GS2Mesh・SVRasterを
 検討しましたが、いずれも姿勢付き多視点画像からの学習を要するため、学習済み
 スプラットのみが入力の本環境では3手法共通の抽出工程に相当する「スプラット
-接平面の符号付き距離場融合＋マーチング四面体」（`acousticsim/meshing.py`、
+接平面の符号付き距離場融合＋マーチング四面体」（`acousticsim/core/meshing.py`、
 純PyTorch実装）を用います。幾何既知の室では再メッシュ化の幾何誤差
 （頂点→解析曲面距離のRMS/P95/最大）と、それによるAcoustiXの音響特性のずれ
 （直接音TOA・C50/C80・帯域エネルギー・TOA対応のΔ=再構成−解析メッシュ）も
@@ -247,12 +249,12 @@ python -m http.server 8765 --directory viewer   # → /music-report.html
 
 ```bash
 # 1. メッシュ書き出し（通常環境）
-python -m acousticsim.mesh_comparison --export-meshes --mesh-dir results/mesh-scenes
+python -m acousticsim.report.mesh_comparison --export-meshes --mesh-dir results/mesh-scenes
 # 2. 再構成メッシュ上でAcoustiXを実行（accoustix conda環境、一致条件）
 conda run -n acoustix python tools/acoustix_mesh_rooms.py \
   --manifest results/mesh-scenes/manifest.json --output results/acoustix-mesh-results.json
 # 3. 比較レポート生成（通常環境）
-python -m acousticsim.mesh_comparison --mesh-dir results/mesh-scenes \
+python -m acousticsim.report.mesh_comparison --mesh-dir results/mesh-scenes \
   --acoustix-mesh-json results/acoustix-mesh-results.json \
   --output-json results/mesh-comparison-results.json \
   --output-html viewer/mesh-comparison.html
@@ -261,10 +263,15 @@ python -m acousticsim.mesh_comparison --mesh-dir results/mesh-scenes \
 ### HMCシミュレーションパラメータ推定レポート
 
 AcoustiX（解析メッシュ・一致条件）のインパルス応答を観測 y とし、3DGS Soft
-Hitの微分可能なRIR合成 y=RIR(θ)+ε を順モデルとして、θ＝帯域別振幅反射率
-ρ_b（6帯域）・空気吸収α・グローバルスケールs・ノイズσ の事後分布を
-Hamiltonian Monte Carlo（純PyTorch実装: leapfrog＋デュアル平均化ステップ＋
-対角質量適応＋軌道長ジッタ）で推定します。経路幾何（長さ・反射次数・
+Hitの微分可能なRIR合成 y=RIR(θ)+ε を順モデルとして、θ＝帯域別の材料
+（反射エネルギー率 R_b・拡散配分率 d_b。鏡面の実効振幅反射率
+ρ_b=√(R_b(1−d_b)) は導出量）・空気吸収α・グローバルスケールs・ノイズσ の
+事後分布を Hamiltonian Monte Carlo（純PyTorch実装: leapfrog＋デュアル平均化
+ステップ＋対角質量適応＋軌道長ジッタ）で推定します。さらに同一の対数事後を
+Adam で最大化する勾配較正（MAP点推定、`acousticsim.core.calibration.calibrate`。
+`hmc_sample` と同じ log_posterior・初期値インターフェース）を各シーンで実行し、
+レポートで点推定と事後分布を比較します（パラメータ表の較正列・分布上の
+青破線マーカー・IR包絡の較正系列・残差の3段比較）。経路幾何（長さ・反射次数・
 到達時刻）は3DGSで一度だけ計算して固定し、勾配は自動微分がRIR合成
 （acoustix-sinc励振＋acoustix fractional delay）を通して伝播します。
 順モデルの正しさを確認する合成自己検証シーン（観測=順モデル＋1%雑音、
@@ -282,7 +289,7 @@ leapfrog・デュアル平均化・質量適応・凍結スペクトル分解・
 真値との対比表・事後平均でのIR再構成を掲載します。
 
 ```bash
-python -m acousticsim.hmc_report \
+python -m acousticsim.report.hmc_report \
   --acoustix-json results/acoustix-room-results.json \
   --output-json results/hmc-report-results.json \
   --output-html viewer/hmc-report.html
@@ -338,7 +345,7 @@ AcoustiXの反射率→導電率写像で割り当てます。長方形室では
 TOA対応は鏡面経路のみで照合されます）。RIRは `--rir-output` で保存できます。
 
 ```bash
-python -m acousticsim.acoustix_comparison \
+python -m acousticsim.report.acoustix_comparison \
   --acoustix-json results/acoustix-room-results.json \
   --hifi-diffuse \
   --gs-excitation-kernel acoustix-sinc \
@@ -394,13 +401,13 @@ python -m http.server 8765 --directory viewer
 シミュレーションを再実行してビュワー用データを更新する場合:
 
 ```bash
-python -m acousticsim.viewer --output viewer/scene-data.js
+python -m acousticsim.report.viewer --output viewer/scene-data.js
 ```
 
 CUDA上でシーンを生成する場合:
 
 ```bash
-python -m acousticsim.viewer \
+python -m acousticsim.report.viewer \
   --device cuda \
   --spacing 0.30 \
   --max-gaussians 5000 \
@@ -423,7 +430,7 @@ python -m acousticsim.viewer \
 `pathSelection.displayedCount`に表示数を保持するため、ビューワでも
 「表示数 / シミュレーション総数」を確認できます。
 
-独自シーンは `acousticsim.viewer.viewer_payload()` に
+独自シーンは `acousticsim.report.viewer.viewer_payload()` に
 `GaussianSurface`、`AcousticPaths`、音源、受音点、周波数帯域を渡し、
 `write_viewer_data()` で `viewer/scene-data.js` へ書き出せます。詳細は
 [`VIEWER.md`](VIEWER.md) を参照してください。
@@ -434,7 +441,7 @@ Niantic SPZ v1〜v4を読み込み、Gaussianを音響面へ変換して、経�
 ビュワーデータを一括生成できます。音源・受音点座標はSPZと同じ座標系で指定します。
 
 ```bash
-python -m acousticsim.spz_viewer scene.spz \
+python -m acousticsim.report.spz_viewer scene.spz \
   --device cuda \
   --source 1.2 1.5 1.4 \
   --receiver 4.7 3.6 1.2 \
@@ -454,7 +461,7 @@ python -m http.server 8765 --directory viewer
 同梱の `data/sample.spz` で、最大3次反射・50パスを動作確認する場合:
 
 ```bash
-python -m acousticsim.spz_viewer data/sample.spz \
+python -m acousticsim.report.spz_viewer data/sample.spz \
   --device cpu \
   --min-opacity 0.02 \
   --max-points 30000 \
@@ -481,7 +488,7 @@ Python APIでは `load_spz()` で復号済み属性を、`load_spz_surface()` �
 ```python
 import torch
 from acousticsim import AcousticSimulator
-from acousticsim.scenes import shoebox_gaussians
+from acousticsim.core.scenes import shoebox_gaussians
 
 surface = shoebox_gaussians(device="cuda")
 bands = torch.tensor([125, 250, 500, 1000, 2000, 4000], device="cuda")

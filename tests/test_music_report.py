@@ -5,7 +5,9 @@ from pathlib import Path
 
 import torch
 
-from acousticsim.music_report import build_report, music_spectrum, write_report
+from acousticsim.benchmark.music_localization import build_report
+from acousticsim.core.music import music_spectrum
+from acousticsim.report.music_report import write_report
 
 TAMAGO_ZIP = Path(__file__).resolve().parent.parent / "tools" / "tamago_rectf.zip"
 
@@ -13,7 +15,7 @@ TAMAGO_ZIP = Path(__file__).resolve().parent.parent / "tools" / "tamago_rectf.zi
 class MusicSpectrumTests(unittest.TestCase):
     def test_localizes_synthetic_plane_wave(self):
         # Free-field plane wave on a circular array must peak at its DOA.
-        from acousticsim.receivers import circular_array
+        from acousticsim.core.receivers import circular_array
         receiver = circular_array(channels=8, radius=.0365)
         fs, nfft, hop = 48_000, 512, 256
         bins = torch.arange(nfft // 2 + 1) * fs / nfft

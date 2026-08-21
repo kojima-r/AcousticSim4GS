@@ -5,8 +5,8 @@ from pathlib import Path
 
 import torch
 
-from acousticsim.cluster_report import build_report, scene_payload, write_report
-from acousticsim.scenes import shoebox_gaussians
+from acousticsim.report.cluster_report import build_report, scene_payload, write_report
+from acousticsim.core.scenes import shoebox_gaussians
 
 
 class ClusterReportTests(unittest.TestCase):

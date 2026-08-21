@@ -7,12 +7,12 @@ import time
 
 import torch
 
-from .acoustics import acoustic_metrics
-from .data import SimulationConfig
-from .geometry import GaussianIndex, soft_hit
-from .quality import geometry_quality
-from .scenes import shoebox_gaussians
-from .simulator import AcousticSimulator
+from ..core.acoustics import acoustic_metrics
+from ..core.data import SimulationConfig
+from ..core.geometry import GaussianIndex, soft_hit
+from ..util.quality import geometry_quality
+from ..core.scenes import shoebox_gaussians
+from ..core.simulator import AcousticSimulator
 
 
 def run_benchmark(device: str, rays: int, repeats: int, seed: int) -> dict:

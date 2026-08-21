@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import torch
 
-from .data import SimulationConfig
-from .geometry import GaussianIndex, soft_hit
-from .scenes import shoebox_gaussians
+from ..core.data import SimulationConfig
+from ..core.geometry import GaussianIndex, soft_hit
+from ..core.scenes import shoebox_gaussians
 
 
 def geometry_quality(device: str, seed: int) -> dict[str, float]:

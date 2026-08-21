@@ -1,6 +1,6 @@
 """Run AcoustiX (Sionna RT) on meshes reconstructed from 3D Gaussian splats.
 
-Reads a manifest written by ``python -m acousticsim.mesh_comparison
+Reads a manifest written by ``python -m acousticsim.report.mesh_comparison
 --export-meshes`` (scene id/label, PLY path, source, receiver), builds a
 Mitsuba XML per scene, ray traces it with the aligned ("matched") AcoustiX
 settings from ``acoustix_rooms.py`` and synthesizes the impulse responses.
@@ -56,7 +56,7 @@ def synthesize_ir(distances, amplitudes, settings) -> np.ndarray:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True,
-                        help="mesh manifest from acousticsim.mesh_comparison --export-meshes")
+                        help="mesh manifest from acousticsim.report.mesh_comparison --export-meshes")
     parser.add_argument("--num-samples", type=int,
                         default=MATCHED_SETTINGS["numSamples"])
     parser.add_argument("--output", default="results/acoustix-mesh-results.json")

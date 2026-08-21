@@ -4,12 +4,12 @@ import unittest
 
 import torch
 
-from acousticsim.acoustics import real_sh
-from acousticsim.calibration import calibrate_material
-from acousticsim.data import GaussianSurface, SimulationConfig
-from acousticsim.geometry import GaussianIndex, soft_hit
-from acousticsim.scenes import shoebox_gaussians
-from acousticsim.simulator import AcousticSimulator, crossfade_rir, plane_sequences
+from acousticsim.core.acoustics import real_sh
+from acousticsim.core.calibration import calibrate_material
+from acousticsim.core.data import GaussianSurface, SimulationConfig
+from acousticsim.core.geometry import GaussianIndex, soft_hit
+from acousticsim.core.scenes import shoebox_gaussians
+from acousticsim.core.simulator import AcousticSimulator, crossfade_rir, plane_sequences
 
 
 class AcousticSimTests(unittest.TestCase):

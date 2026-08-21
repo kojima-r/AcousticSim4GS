@@ -5,9 +5,9 @@ from pathlib import Path
 import torch
 
 from acousticsim import AcousticSimulator, SimulationConfig, make_receiver, receiver_rir
-from acousticsim.acoustics import microphone_array_rir
-from acousticsim.receivers import circular_array, linear_array
-from acousticsim.scenes import shoebox_gaussians
+from acousticsim.core.acoustics import microphone_array_rir
+from acousticsim.core.receivers import circular_array, linear_array
+from acousticsim.core.scenes import shoebox_gaussians
 
 BANDS = torch.tensor([125., 250., 500., 1000., 2000., 4000.])
 SOURCE = torch.tensor([1.5, 1.2, 1.1])

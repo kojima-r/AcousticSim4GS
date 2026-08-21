@@ -98,7 +98,7 @@ $$
 $$
 \kappa_i \;=\; \mathrm{op}_i \cdot \Big(1 - \frac{v_{i,(3)}}{v_{i,(2)}}\Big)_{[0,1]}
 $$
-<p>（\(\mathrm{op}_i\): 不透明度、\((\cdot)_{[0,1]}\): 0〜1へのクランプ。最小軸が第2軸に比べて潰れているほど平面らしく、信頼度が高い）。\(\mathrm{op}_i < 1/255\) のスプラットは除外し、点数上限がある場合は不透明度の上位を残す。材料は SPZ に存在しないため既定のエネルギー配分 \([0.18,\ 0.72,\ 0.09,\ 0.01]\) を全帯域に付与する（実測IRがあれば <code>calibration.py</code> の勾配ベース較正で材料を帯域別に調整できる。RIR が材料に対して微分可能なため）。</p>
+<p>（\(\mathrm{op}_i\): 不透明度、\((\cdot)_{[0,1]}\): 0〜1へのクランプ。最小軸が第2軸に比べて潰れているほど平面らしく、信頼度が高い）。\(\mathrm{op}_i < 1/255\) のスプラットは除外し、点数上限がある場合は不透明度の上位を残す。材料は SPZ に存在しないため既定のエネルギー配分 \([0.18,\ 0.72,\ 0.09,\ 0.01]\) を全帯域に付与する（実測IRがあれば <code>core/calibration.py</code> の勾配ベース較正で材料を帯域別に調整できる。RIR が材料に対して微分可能なため）。</p>
 
 <h3>SPZ のクラスタリング</h3>
 <p>クラスタは §5 の鏡像法の反射平面の単位になるため、「同じ平面とみなせるスプラットの集まり」に分かれていればよい。実装は2段の量子化で行う（図2）:</p>
@@ -816,5 +816,5 @@ $$
 <tr><td>\(y(t),\ \mathcal F^{-1},\ \mathrm{i}\)</td><td>合成RIR（\(t\): 時間）・逆フーリエ変換・虚数単位</td><td>§7</td></tr>
 </tbody></table></div>
 
-<p class="note">実装対応: §3・§4 は <code>acousticsim/geometry.py</code>（<code>soft_hit</code> / <code>segment_occluded</code> / <code>GaussianIndex</code>）と <code>data.py</code>、§2 は <code>scenes.py</code>（手続き生成）と <code>spz.py</code>（SPZ 読み込み・クラスタリング）、§5–§6 は <code>simulator.py</code>（<code>_cluster_planes</code> / <code>plane_sequences</code> / <code>_image_source_prefilter</code> / <code>_reflection_path</code> / <code>_diffuse_paths</code>）、§7 は <code>acoustics.py</code>（<code>paths_to_rir</code> / <code>fractional_delay_taps</code> / <code>delay_response</code> / <code>path_signs</code>）。検証と実測は各レポート（<a href="acoustix-comparison.html">AcoustiX比較</a>・<a href="ablation-report.html">アブレーション</a>・<a href="mesh-comparison.html">メッシュ再構成</a>・<a href="cluster-report.html">クラスタリング</a>・<a href="hmc-report.html">HMC推定</a>）を参照。数式レンダリングには MathJax（CDN）を使用しており、ビュワーの外部依存なし方針の例外は本ページと HMC レポートのみ。</p>
+<p class="note">実装対応: §3・§4 は <code>acousticsim/core/geometry.py</code>（<code>soft_hit</code> / <code>segment_occluded</code> / <code>GaussianIndex</code>）と <code>core/data.py</code>、§2 は <code>core/scenes.py</code>（手続き生成）と <code>core/spz.py</code>（SPZ 読み込み・クラスタリング）、§5–§6 は <code>core/simulator.py</code>（<code>_cluster_planes</code> / <code>plane_sequences</code> / <code>_image_source_prefilter</code> / <code>_reflection_path</code> / <code>_diffuse_paths</code>）、§7 は <code>core/acoustics.py</code>（<code>paths_to_rir</code> / <code>fractional_delay_taps</code> / <code>delay_response</code> / <code>path_signs</code>）。検証と実測は各レポート（<a href="acoustix-comparison.html">AcoustiX比較</a>・<a href="ablation-report.html">アブレーション</a>・<a href="mesh-comparison.html">メッシュ再構成</a>・<a href="cluster-report.html">クラスタリング</a>・<a href="hmc-report.html">HMC推定</a>）を参照。数式レンダリングには MathJax（CDN）を使用しており、ビュワーの外部依存なし方針の例外は本ページと HMC レポートのみ。</p>
 </main></body></html>

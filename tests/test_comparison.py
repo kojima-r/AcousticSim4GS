@@ -5,10 +5,10 @@ from pathlib import Path
 
 import torch
 
-from acousticsim.comparison_benchmark import run_comparison_benchmark
-from acousticsim.scenes import combined_shoebox_gaussians, sphere_gaussians
-from acousticsim.simulator import AcousticSimulator
-from acousticsim.viewer import write_viewer_data
+from acousticsim.benchmark.comparison_benchmark import run_comparison_benchmark
+from acousticsim.core.scenes import combined_shoebox_gaussians, sphere_gaussians
+from acousticsim.core.simulator import AcousticSimulator
+from acousticsim.report.viewer import write_viewer_data
 from tests.test_spz import _v4_fixture
 
 

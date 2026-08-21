@@ -5,9 +5,9 @@ from pathlib import Path
 
 import torch
 
-from acousticsim.scenes import shoebox_gaussians
-from acousticsim.simulator import AcousticSimulator
-from acousticsim.viewer import viewer_path_indices, viewer_payload, write_viewer_data
+from acousticsim.core.scenes import shoebox_gaussians
+from acousticsim.core.simulator import AcousticSimulator
+from acousticsim.report.viewer import viewer_path_indices, viewer_payload, write_viewer_data
 
 
 class ViewerTests(unittest.TestCase):

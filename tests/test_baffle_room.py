@@ -3,8 +3,8 @@ import unittest
 import torch
 
 from acousticsim import AcousticSimulator, SimulationConfig
-from acousticsim.meshing import baffle_room_sdf
-from acousticsim.scenes import (
+from acousticsim.core.meshing import baffle_room_sdf
+from acousticsim.core.scenes import (
     BAFFLE_LAYOUT, BAFFLE_PLANE_X, BAFFLE_THICKNESS, baffle_room_gaussians,
 )
 

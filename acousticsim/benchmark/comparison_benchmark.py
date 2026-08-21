@@ -10,17 +10,17 @@ from pathlib import Path
 
 import torch
 
-from .acoustics import acoustic_metrics
-from .data import GaussianSurface, SimulationConfig
-from .geometry import GaussianIndex, soft_hit
-from .scenes import (
+from ..core.acoustics import acoustic_metrics
+from ..core.data import GaussianSurface, SimulationConfig
+from ..core.geometry import GaussianIndex, soft_hit
+from ..core.scenes import (
     baffle_room_gaussians, combined_shoebox_gaussians, cylinder_room_gaussians,
     shoebox_gaussians,
     sphere_gaussians,
 )
-from .simulator import AcousticSimulator
-from .spz import SpzCloud, load_spz
-from .viewer import viewer_payload, write_viewer_data
+from ..core.simulator import AcousticSimulator
+from ..core.spz import SpzCloud, load_spz
+from ..report.viewer import viewer_payload, write_viewer_data
 
 
 BANDS = (125., 250., 500., 1000., 2000., 4000.)

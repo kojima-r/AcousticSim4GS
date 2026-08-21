@@ -9,13 +9,13 @@ from pathlib import Path
 
 import torch
 
-from .data import GaussianSurface
-from .scenes import (
+from ..core.data import GaussianSurface
+from ..core.scenes import (
     baffle_room_gaussians, combined_shoebox_gaussians, cylinder_room_gaussians,
     shoebox_gaussians,
     sphere_gaussians,
 )
-from .spz import load_spz
+from ..core.spz import load_spz
 
 
 def _round_list(tensor: torch.Tensor, digits: int = 3):

@@ -5,13 +5,10 @@ from pathlib import Path
 
 import torch
 
-from acousticsim.ablation_benchmark import (
-    _path_stats,
-    _ray_stats,
-    write_report,
-)
-from acousticsim.data import SimulationConfig
-from acousticsim.scenes import shoebox_gaussians
+from acousticsim.benchmark.ablation_benchmark import _path_stats, _ray_stats
+from acousticsim.report.ablation_report import write_report
+from acousticsim.core.data import SimulationConfig
+from acousticsim.core.scenes import shoebox_gaussians
 
 
 class AblationBenchmarkTests(unittest.TestCase):

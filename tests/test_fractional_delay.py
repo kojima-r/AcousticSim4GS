@@ -5,7 +5,7 @@ import torch
 from acousticsim import (
     AcousticPaths, SimulationConfig, delay_response, fractional_delay_taps,
 )
-from acousticsim.acoustics import paths_to_rir
+from acousticsim.core.acoustics import paths_to_rir
 
 BANDS = torch.tensor([125., 250., 500., 1000., 2000., 4000.])
 
@@ -147,7 +147,7 @@ class ExcitationAndReflectionTests(unittest.TestCase):
 
     def test_signed_reflection_flips_sign_per_order(self):
         from acousticsim import AcousticSimulator
-        from acousticsim.scenes import shoebox_gaussians
+        from acousticsim.core.scenes import shoebox_gaussians
         surface = shoebox_gaussians(spacing=.4, bands=BANDS.numel())
         source = torch.tensor([1.5, 1.2, 1.1])
         receiver = torch.tensor([4.2, 3.4, 1.6])

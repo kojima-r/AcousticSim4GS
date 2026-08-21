@@ -7,9 +7,9 @@ from pathlib import Path
 
 import torch
 
-from .data import AcousticPaths, GaussianSurface, SimulationConfig
-from .scenes import shoebox_gaussians
-from .simulator import AcousticSimulator
+from ..core.data import AcousticPaths, GaussianSurface, SimulationConfig
+from ..core.scenes import shoebox_gaussians
+from ..core.simulator import AcousticSimulator
 
 
 def _list(tensor: torch.Tensor):

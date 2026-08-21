@@ -3,7 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from acousticsim.density_benchmark import run_density_benchmark, write_report
+from acousticsim.benchmark.density_benchmark import run_density_benchmark
+from acousticsim.report.density_report import write_report
 
 
 class DensityBenchmarkTests(unittest.TestCase):

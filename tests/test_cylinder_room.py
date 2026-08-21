@@ -3,10 +3,10 @@ import unittest
 import torch
 
 from acousticsim import AcousticSimulator, SimulationConfig
-from acousticsim.meshing import (
+from acousticsim.core.meshing import (
     cylinder_room_sdf, mesh_surface_error, reconstruct_mesh,
 )
-from acousticsim.scenes import CYLINDER_LAYOUT, cylinder_room_gaussians
+from acousticsim.core.scenes import CYLINDER_LAYOUT, cylinder_room_gaussians
 
 BANDS = torch.tensor([125., 250., 500., 1000., 2000., 4000.])
 SOURCE = torch.tensor([1.2, 1.5, 1.4])
@@ -77,8 +77,8 @@ class CylinderRoomSceneTests(unittest.TestCase):
 
 class SelfOcclusionClipTests(unittest.TestCase):
     def test_min_t_skips_near_surface(self):
-        from acousticsim.geometry import GaussianIndex, soft_hit
-        from acousticsim.scenes import shoebox_gaussians
+        from acousticsim.core.geometry import GaussianIndex, soft_hit
+        from acousticsim.core.scenes import shoebox_gaussians
         surface = shoebox_gaussians(spacing=.4)
         config = SimulationConfig()
         origins = torch.tensor([[3., 2.5, 1.5]])
@@ -95,8 +95,8 @@ class SelfOcclusionClipTests(unittest.TestCase):
     def test_near_clip_recovers_pillar_rain(self):
         # Receiver connections leaving a pillar must not be blocked by the
         # pillar's own neighbouring splats; the clip removes only those.
-        from acousticsim.geometry import segment_occluded
-        from acousticsim.simulator import _uniform_sphere
+        from acousticsim.core.geometry import segment_occluded
+        from acousticsim.core.simulator import _uniform_sphere
         surface = cylinder_room_gaussians(spacing=.30, seed=7)
         config = SimulationConfig()
         simulator = AcousticSimulator(surface, BANDS, config)
@@ -125,7 +125,7 @@ class SelfOcclusionClipTests(unittest.TestCase):
 class ThinPillarForestTests(unittest.TestCase):
     def test_layout_constraints_hold_for_largest_radius(self):
         import math
-        from acousticsim.scenes import THIN_PILLAR_POSITIONS, THIN_PILLAR_RADII
+        from acousticsim.core.scenes import THIN_PILLAR_POSITIONS, THIN_PILLAR_RADII
         self.assertEqual(len(THIN_PILLAR_POSITIONS), 29)
         # Uniform 0.01 m sweep from 0.15 down to 0.06.
         self.assertEqual(len(THIN_PILLAR_RADII), 10)
@@ -150,7 +150,7 @@ class ThinPillarForestTests(unittest.TestCase):
                 self.assertGreater(math.hypot(x - ox, y - oy), 2 * r + .3)
 
     def test_variants_build_with_radius_scaled_splats(self):
-        from acousticsim.scenes import THIN_PILLAR_RADII, thin_pillar_room_gaussians
+        from acousticsim.core.scenes import THIN_PILLAR_RADII, thin_pillar_room_gaussians
         for radius in (THIN_PILLAR_RADII[0], THIN_PILLAR_RADII[-1]):
             surface = thin_pillar_room_gaussians(spacing=.30, seed=7, radius=radius)
             self.assertEqual(

@@ -3,7 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from acousticsim.mesh_comparison import build_report, export_meshes, write_report
+from acousticsim.benchmark.mesh_comparison import build_report, export_meshes
+from acousticsim.report.mesh_comparison import write_report
 
 
 class MeshComparisonTests(unittest.TestCase):

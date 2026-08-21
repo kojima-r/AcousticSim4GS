@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from acousticsim.acoustix_comparison import run_comparison, write_report
+from acousticsim.report.acoustix_comparison import run_comparison, write_report
 
 
 def _fake_acoustix_bundle():
