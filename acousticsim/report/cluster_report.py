@@ -14,6 +14,7 @@ from ..core.scenes import (
     baffle_room_gaussians, combined_shoebox_gaussians, cylinder_room_gaussians,
     shoebox_gaussians,
     sphere_gaussians,
+    THIN_PILLAR_RADII, thin_pillar_room_gaussians,
 )
 from ..core.spz import load_spz
 
@@ -65,6 +66,7 @@ def build_report(
     spz_max_points: int = 30_000,
     spz_cluster_bins: int = 2,
     display_max_points: int = 30_000,
+    thin_pillar_radii: tuple = THIN_PILLAR_RADII,
 ) -> dict:
     scenes = [
         scene_payload(
@@ -91,6 +93,19 @@ def build_report(
             baffle_room_gaussians(spacing=spacing, device=device, seed=seed),
             display_max_points,
         ),
+        *[
+            scene_payload(
+                f"thin-pillar-r{round(radius * 100):02d}",
+                f"2d-{index + 1}) 細柱の森 r={radius:.2f}",
+                "L字室に半径のみ変えた29本の細柱（千鳥配置）。クラスタ＝壁面8＋"
+                "角度6セクタ×29本=182（スプラット間隔・σは半径に自動追従）。",
+                thin_pillar_room_gaussians(
+                    spacing=spacing, device=device, seed=seed, radius=radius,
+                ),
+                display_max_points,
+            )
+            for index, radius in enumerate(thin_pillar_radii)
+        ],
         scene_payload(
             "sphere", "3) 球面（基準 8×3=24分割）",
             "半径2 mの球面。クラスタ＝方位8×仰角3の平面近似パッチ。音響シミュレーションの基準設定。",
@@ -144,6 +159,8 @@ h1{font-size:clamp(26px,4.5vw,44px);line-height:1.05;margin:8px 0 12px;letter-sp
 .eyebrow{color:var(--cyan);font-weight:700;letter-spacing:.16em;text-transform:uppercase;font-size:12px}
 .lead{max-width:860px;color:var(--muted);font-size:15px}
 .tabs{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0 14px}
+details.variants{margin:10px 0 14px;border:1px solid var(--line);border-radius:12px;padding:4px 14px}
+details.variants>summary{cursor:pointer;color:var(--cyan);font-weight:600;font-size:13px;padding:6px 0}
 .tabs button{background:var(--panel);border:1px solid var(--line);color:var(--muted);padding:8px 14px;border-radius:10px;cursor:pointer;font:600 13px system-ui}
 .tabs button.active{color:#0a1410;background:var(--cyan);border-color:var(--cyan)}
 .stage{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px}
@@ -173,6 +190,7 @@ canvas{width:100%;height:560px;display:block;border-radius:16px;cursor:grab}
 <p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <b>クラスタリング</b> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a></p>
 <p class="lead">各シーンのGaussian点群を音響クラスタ（image-source列挙とSoft Hit統合の平面近似単位）ごとに色分けして表示する。凡例のクラスタをクリックすると表示/非表示を切り替えられる。</p>
 <div class="tabs" id="tabs"></div>
+<details class="variants" id="thinTabsBox" style="display:none"><summary>2d) 細柱の森（半径スイープ 10バリアント）のタブを表示/非表示</summary><div class="tabs" id="thinTabs"></div></details>
 <p class="scene-desc" id="sceneDesc"></p>
 <div class="stage">
   <div class="view">
@@ -211,7 +229,7 @@ function activate(index){
   span=Math.max(...scene.bounds.max.map((v,i)=>v-scene.bounds.min[i]));
   const ranks=new Map(scene.clusters.map((c,i)=>[c.id,i]));
   colors=ranks;
-  document.querySelectorAll("#tabs button").forEach((b,i)=>b.classList.toggle("active",i===index));
+  document.querySelectorAll(".tabs button").forEach((b,i)=>b.classList.toggle("active",i===index));
   document.getElementById("sceneDesc").textContent=scene.description;
   document.getElementById("stats").textContent=
     `${scene.gaussians.toLocaleString()} Gaussians · ${scene.clusterCount} clusters · 表示 ${scene.displayed.toLocaleString()}点`;
@@ -263,8 +281,11 @@ function fit(){
   const d=Math.min(devicePixelRatio||1,2),r=canvas.getBoundingClientRect();
   canvas.width=Math.max(1,r.width*d);canvas.height=Math.max(1,r.height*d);ctx.setTransform(d,0,0,d,0,0);
 }
-document.getElementById("tabs").innerHTML=data.scenes.map((s,i)=>`<button data-scene="${i}">${s.label}</button>`).join("");
-document.getElementById("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(b)activate(+b.dataset.scene)});
+const tabHtml=(s,i)=>`<button data-scene="${i}">${s.label}</button>`;
+document.getElementById("tabs").innerHTML=data.scenes.map((s,i)=>(s.id||"").startsWith("thin-pillar")?"":tabHtml(s,i)).join("");
+const thinHtml=data.scenes.map((s,i)=>(s.id||"").startsWith("thin-pillar")?tabHtml(s,i):"").join("");
+if(thinHtml){document.getElementById("thinTabsBox").style.display="";document.getElementById("thinTabs").innerHTML=thinHtml;}
+for(const box of["tabs","thinTabs"])document.getElementById(box).addEventListener("click",e=>{const b=e.target.closest("button");if(b)activate(+b.dataset.scene)});
 document.getElementById("legend").addEventListener("click",e=>{
   const chip=e.target.closest(".chip");if(!chip)return;
   const id=+chip.dataset.cluster;

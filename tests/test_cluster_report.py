@@ -30,11 +30,13 @@ class ClusterReportTests(unittest.TestCase):
         self.assertEqual(payload["gaussians"], surface.centers.shape[0])
 
     def test_build_and_write_report(self):
-        bundle = build_report(spz_path=None, spacing=.6, display_max_points=200)
+        bundle = build_report(spz_path=None, spacing=.6, display_max_points=200,
+                              thin_pillar_radii=(.10,))
         ids = [scene["id"] for scene in bundle["scenes"]]
         self.assertEqual(
             ids,
-            ["rectangle", "combined-rectangles", "cylinder-room", "baffle-room", "sphere", "sphere-hifi"],
+            ["rectangle", "combined-rectangles", "cylinder-room", "baffle-room",
+             "thin-pillar-r10", "sphere", "sphere-hifi"],
         )
         sphere = next(s for s in bundle["scenes"] if s["id"] == "sphere")
         hifi = next(s for s in bundle["scenes"] if s["id"] == "sphere-hifi")
@@ -45,7 +47,7 @@ class ClusterReportTests(unittest.TestCase):
                 bundle, Path(tmp) / "r.json", Path(tmp) / "r.html",
             )
             saved = json.loads(json_path.read_text())
-            self.assertEqual(len(saved["scenes"]), 6)
+            self.assertEqual(len(saved["scenes"]), 7)
             html = html_path.read_text()
             self.assertNotIn("__DATA__", html)
             self.assertIn("sphere-hifi", html)

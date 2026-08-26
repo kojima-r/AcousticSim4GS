@@ -68,6 +68,7 @@ class ComparisonBenchmarkTests(unittest.TestCase):
             bundle = run_comparison_benchmark(
                 spz, rays=8, ray_batch=4, repeats=1,
                 spz_max_points=4, viewer_max_gaussians=4,
+                thin_pillar_radii=(),
             )
             self.assertEqual(bundle["schemaVersion"], 2)
             self.assertEqual(bundle["benchmarkSuite"]["maxReflectionOrder"], 3)

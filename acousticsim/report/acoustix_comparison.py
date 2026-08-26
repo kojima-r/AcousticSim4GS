@@ -53,6 +53,9 @@ th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-size:11
 @media(max-width:700px){main{padding:30px 14px}}
 
 .report-nav{margin:2px 0 0;font-size:13px;color:var(--muted)}.report-nav a{color:var(--cyan)}.report-nav b{color:var(--text);font-weight:600}
+details.variants{margin:26px 0;border:1px solid var(--line);border-radius:14px;padding:6px 16px;background:color-mix(in srgb,var(--panel) 60%,transparent)}
+details.variants>summary{cursor:pointer;color:var(--cyan);font-weight:600;font-size:15px;padding:8px 0}
+details.variants[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
 </style></head><body><main>
 <div class="eyebrow">AcousticSim4GS × AcoustiX</div>
 <h1>3DGS Soft Hit と<br>AcoustiXのIR比較</h1>
@@ -149,6 +152,16 @@ function toaChart(el,room,a,b,matchKey){
 const fmtv=v=>v==null?'—':(typeof v==='number'?(+v.toFixed(2)).toLocaleString():v);
 const rt60v=e=>e.RT60_s==null?'—':`${e.RT60_s.toFixed(2)} (${e.RT60_basis})`;
 const root=document.querySelector('#rooms');
+let thinRoot=null;
+function sectionTarget(room){
+ if(!(room.id||'').startsWith('thin-pillar'))return root;
+ if(!thinRoot){
+  const det=document.createElement('details');det.className='variants';
+  det.innerHTML='<summary>2d) 細柱の森（L字室・半径スイープ 10バリアント、r=0.15→0.06 m）— クリックで表示/非表示</summary>';
+  root.append(det);thinRoot=det;
+ }
+ return thinRoot;
+}
 const legendHtml=KEYS.slice().reverse().map(k=>`<span><i style="background:${C[k]}"></i>${L[k]}</span>`).join('');
 for(const room of data.rooms){
  const e=room.engines;
@@ -157,7 +170,7 @@ for(const room of data.rooms){
  <div class="legend">${legendHtml}</div>
  <div class="charts"></div>
  <div class="table-wrap"><table><thead><tr><th>指標</th><th>${L.gs}</th><th>${L.gshi}</th><th>${L.ax}</th><th>${L.std}</th><th>Δ（3DGS−一致）</th><th>Δ（高精細−標準）</th></tr></thead><tbody></tbody></table></div>`;
- root.append(section);
+ sectionTarget(room).append(section);
  const holder=section.querySelector('.charts');
  for(const[title,fn]of[['Impulse Response（正規化包絡, 0–150 ms）',waveChart],
   ['Schroederエネルギー減衰',edcChart],

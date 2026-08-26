@@ -59,7 +59,7 @@ from ..core.hmc import (
     ALPHA_REF, TRUE_ALPHA, TRUE_RHO, TRUE_SHARE, ForwardModel, derived_rho,
     effective_sample_size, hmc_sample, make_log_posterior, unpack,
 )
-from ..core.rooms import ROOM_BUILDERS
+from ..core.rooms import ROOM_BUILDERS, THIN_PILLAR_ROOM_IDS
 from ..util.ir_series import _envelope
 
 BANDS = (125., 250., 500., 1000., 2000., 4000.)
@@ -130,6 +130,8 @@ def infer_scene(
     dim = 2 * band_count + 3
     rho_truth = [TRUE_RHO] * band_count
     share_truth = [TRUE_SHARE] * band_count
+    scale_truth = None
+    sigma_truth = None
     if synthetic:
         # Self-check: the observation comes from the forward model itself
         # with band-varying material plus white sensor noise, so both the
@@ -144,8 +146,12 @@ def infer_scene(
             clean = model.rir(
                 syn_reflect, syn_share, torch.tensor(TRUE_ALPHA), torch.tensor(1.),
             )
+        # Generation settings shown as the configured truth in the report:
+        # scale s = 1 and noise sigma = SYNTHETIC_NOISE * max|clean|.
+        scale_truth = 1.
+        sigma_truth = SYNTHETIC_NOISE * float(clean.abs().max())
         noise_gen = torch.Generator().manual_seed(seed + 1)
-        observed = clean + SYNTHETIC_NOISE * float(clean.abs().max()) * torch.randn(
+        observed = clean + sigma_truth * torch.randn(
             clean.shape, generator=noise_gen, dtype=torch.float64,
         )
 
@@ -209,9 +215,9 @@ def infer_scene(
     params.append(_param_summary(
         "alpha", "空気吸収 α (1/m)", natural["alpha"], TRUE_ALPHA, cal_alpha))
     params.append(_param_summary(
-        "scale", "スケール s", natural["scale"], None, cal_scale))
+        "scale", "スケール s", natural["scale"], scale_truth, cal_scale))
     params.append(_param_summary(
-        "sigma", "ノイズ σ", natural["sigma"], None, cal_sigma))
+        "sigma", "ノイズ σ", natural["sigma"], sigma_truth, cal_sigma))
 
     # Posterior-mean reconstruction for the report.
     with torch.no_grad():
@@ -278,6 +284,7 @@ def build_report(
         "synthetic-rectangle", "synthetic-combined-rectangles",
         "synthetic-cylinder-room", "synthetic-baffle-room", "synthetic-sphere",
         "rectangle", "combined-rectangles",
+        *THIN_PILLAR_ROOM_IDS,
     ),
     device="cpu", spacing=.30, seed=7, max_order=3,
     warmup=300, samples=600, leapfrog=24,
@@ -328,9 +335,9 @@ def build_report(
                 "stepAdaptation": "dual averaging",
             },
             "parameters": (
-                "帯域別材料: 反射エネルギー R_b・拡散配分 d_b（各6帯域, sigmoid。"
-                "導出量 ρ_b=√(R_b(1−d_b))）, 空気吸収 α（lognormal, "
-                f"事前中央値 {ALPHA_REF}）, グローバルスケール s, ノイズ σ"
+                "帯域別材料: 反射エネルギー率 R_b・拡散配分率 d_b（各6帯域, "
+                "logistic 変換。導出量 ρ_b=√(R_b(1−d_b))）, 空気吸収 α"
+                f"（対数正規事前, 中央値 {ALPHA_REF}）, グローバルスケール s, ノイズ σ"
             ),
             "trueValues": {"rho": TRUE_RHO, "reflect": 0.72, "share": TRUE_SHARE,
                            "alpha": TRUE_ALPHA},

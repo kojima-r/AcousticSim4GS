@@ -19,6 +19,7 @@ from ..core.scenes import (
     baffle_room_gaussians, combined_shoebox_gaussians, cylinder_room_gaussians,
     shoebox_gaussians,
     sphere_gaussians,
+    THIN_PILLAR_RADII, thin_pillar_room_gaussians,
 )
 from ..core.simulator import AcousticSimulator
 from ..core.spz import load_spz
@@ -477,6 +478,56 @@ def _diffuse_axis(device, seed, spacing):
     }
 
 
+def _pillar_radius_axis(device, seed):
+    """Thin-pillar forest radius sweep (10 variants) as an ablation axis."""
+    source = torch.tensor((1.2, 1.5, 1.4), device=device)
+    receiver = torch.tensor((5.4, 5.2, 1.2), device=device)
+    samples = []
+    for radius in THIN_PILLAR_RADII:
+        surface = thin_pillar_room_gaussians(
+            spacing=.30, device=device, seed=seed, radius=radius,
+        )
+        sample = {"radiusM": radius, "gaussians": int(surface.centers.shape[0])}
+        sample.update(_path_stats(surface, source, receiver, max_order=3))
+        sample["energyDb"] = (
+            10 * math.log10(sample["energy"]) if sample["energy"] > 0 else None
+        )
+        samples.append(sample)
+        print(f"[radius] 細柱の森 r={radius:.2f}: {sample['paths']} paths, "
+              f"{sample['pathSearchMs']:.0f} ms")
+    return {
+        "id": "pillar-radius",
+        "title": "細柱の森の柱半径（L字室・10バリアント）",
+        "description": (
+            "L字室の29本千鳥配置の柱半径のみを r=0.15 から 0.06 m まで 0.01 m 刻みで"
+            "変化させた（スプラットの間隔とσは半径に自動追従: Δx≤r/2, σ≤r/3.5。"
+            "音源(1.2, 1.5, 1.4)・受音点(5.4, 5.2, 1.2)、最大3次反射）。"
+            "半径が細くなるほど柱のスプラット数が増える一方で柱の断面は小さくなり、"
+            "有効経路数・エネルギー・探索時間の変化を示す。"
+        ),
+        "xKey": "radiusM", "xLabel": "柱半径 r (m)", "xLog": False,
+        "collapsed": True,
+        "charts": [
+            {"metric": "paths", "label": "有効パス数", "zero": True},
+            {"metric": "pathSearchMs", "label": "探索+RIR時間 (ms)", "zero": True},
+            {"metric": "energyDb", "label": "RIRエネルギー (dB)", "zero": False},
+        ],
+        "columns": [
+            {"key": "radiusM", "label": "半径 (m)", "fmt": "f2"},
+            {"key": "gaussians", "label": "Gaussian数", "fmt": "int"},
+            {"key": "paths", "label": "パス数", "fmt": "int"},
+            {"key": "pathSearchMs", "label": "探索+RIR (ms)", "fmt": "f1"},
+            {"key": "energyDb", "label": "エネルギー (dB)", "fmt": "f1"},
+            {"key": "C50_dB", "label": "C50 (dB)", "fmt": "f1"},
+            {"key": "C80_dB", "label": "C80 (dB)", "fmt": "f1"},
+        ],
+        "series": [{
+            "id": "thin-pillar", "label": "2d) 細柱の森（L字室）",
+            "samples": samples,
+        }],
+    }
+
+
 def run_ablation_benchmark(
     device: str = "cpu",
     rays: int = 1024,
@@ -495,6 +546,7 @@ def run_ablation_benchmark(
     ]
     if spz_path and Path(spz_path).exists():
         axes.append(_spz_cluster_axis(spz_path, device, spz_max_points))
+    axes.append(_pillar_radius_axis(device, seed))
     axes.extend([
         _support_axis(device, seed, rays, ray_batch, spacing),
         _normal_axis(device, seed, rays, ray_batch, spacing),

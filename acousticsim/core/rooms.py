@@ -6,10 +6,25 @@ high-fidelity 3DGS settings used by the AcoustiX comparison.
 
 from __future__ import annotations
 
+import functools
+
 from .scenes import (
-    baffle_room_gaussians, combined_shoebox_gaussians, cylinder_room_gaussians,
+    THIN_PILLAR_RADII, baffle_room_gaussians, combined_shoebox_gaussians,
+    cylinder_room_gaussians,
     shoebox_gaussians,
-    sphere_gaussians,
+    sphere_gaussians, thin_pillar_room_gaussians,
+)
+
+
+def thin_pillar_room_id(radius: float) -> str:
+    """Room id used by tools/acoustix_rooms.py for a thin-pillar variant."""
+    return f"thin-pillar-r{round(radius * 100):02d}"
+
+
+# 10 thin-pillar-forest variants (29 columns, radius 0.15 -> 0.06 m); ids
+# match the AcoustiX result JSON (thin-pillar-r15 .. thin-pillar-r06).
+THIN_PILLAR_ROOM_IDS = tuple(
+    thin_pillar_room_id(radius) for radius in THIN_PILLAR_RADII
 )
 
 ROOM_BUILDERS = {
@@ -18,6 +33,10 @@ ROOM_BUILDERS = {
     "cylinder-room": cylinder_room_gaussians,
     "baffle-room": baffle_room_gaussians,
     "sphere": sphere_gaussians,
+    **{
+        room_id: functools.partial(thin_pillar_room_gaussians, radius=radius)
+        for room_id, radius in zip(THIN_PILLAR_ROOM_IDS, THIN_PILLAR_RADII)
+    },
 }
 
 # High-fidelity 3DGS setting per room, chosen so the path count is
@@ -40,5 +59,9 @@ HIFI_SETTINGS = {
         "max_order": 4,
         "builder": {"azimuth_clusters": 16, "elevation_clusters": 6},
     },
+    # 182 clusters (8 walls + 29 pillars x 6 sectors): even order 4 would
+    # enumerate 182*181^3 ~ 1.1e9 candidate sequences, so the high-fidelity
+    # variant keeps the aligned order 3 and adds only the diffuse rays.
+    **{room_id: {"max_order": 3} for room_id in THIN_PILLAR_ROOM_IDS},
 }
 

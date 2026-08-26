@@ -12,12 +12,16 @@ import torch
 
 from ..core.data import SimulationConfig
 from ..core.geometry import GaussianIndex, soft_hit
+import functools
+
+from ..core.rooms import thin_pillar_room_id
 from ..core.scenes import (
     combined_shoebox_gaussians,
     baffle_room_gaussians,
     cylinder_room_gaussians,
     shoebox_gaussians,
     sphere_gaussians,
+    THIN_PILLAR_RADII, thin_pillar_room_gaussians,
 )
 
 
@@ -43,6 +47,14 @@ SCENES = (
     (
         "sphere", "3) 球面", sphere_gaussians, (3., 3., 3.),
     ),
+) + tuple(
+    (
+        thin_pillar_room_id(radius),
+        f"2d-{index + 1}) 細柱の森 r={radius:.2f}",
+        functools.partial(thin_pillar_room_gaussians, radius=radius),
+        (1.75, 2.3, 1.5),
+    )
+    for index, radius in enumerate(THIN_PILLAR_RADII)
 )
 
 
@@ -90,6 +102,7 @@ def run_density_benchmark(
     reference_spacing=.10,
     device="cpu",
     seed=7,
+    scenes=SCENES,
 ):
     if rays <= 0 or ray_batch <= 0:
         raise ValueError("rays and ray_batch must be positive")
@@ -101,7 +114,7 @@ def run_density_benchmark(
     config = SimulationConfig()
     sigma = footprint_spacing * .58
     scene_results = []
-    for scene_id, label, builder, source_values in SCENES:
+    for scene_id, label, builder, source_values in scenes:
         source = torch.tensor(source_values, device=device)
         directions = _target_directions(
             builder, source, rays, device, reference_spacing,

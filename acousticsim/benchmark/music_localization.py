@@ -10,6 +10,7 @@ over a ring of source azimuths per scene.
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 from datetime import datetime, timezone
@@ -24,6 +25,7 @@ from ..core.receivers import make_receiver
 from ..core.scenes import (
     baffle_room_gaussians, combined_shoebox_gaussians, cylinder_room_gaussians,
     shoebox_gaussians, sphere_gaussians,
+    THIN_PILLAR_RADII, thin_pillar_room_gaussians,
 )
 from ..core.simulator import AcousticSimulator
 
@@ -61,6 +63,17 @@ SCENES = (
         "音源リングは全てスクリーン手前側にあり、スクリーンは反射・遮蔽体として働く。",
         baffle_room_gaussians, (1.6, 2.5, 1.5), 1.2,
     ),
+    *[
+        (
+            f"thin-pillar-r{round(radius * 100):02d}",
+            f"2d-{index + 1}) 細柱の森 r={radius:.2f}",
+            f"L字室に29本の細柱（半径{radius:.2f} m、千鳥配置）。音源リングは柱の間を"
+            "縫う配置（柱中心から最小0.47 m）で、多数の細柱による遮蔽・拡散を含む定位条件。",
+            functools.partial(thin_pillar_room_gaussians, radius=radius),
+            (1.60, 3.45, 1.5), 1.2,
+        )
+        for index, radius in enumerate(THIN_PILLAR_RADII)
+    ],
     (
         "sphere", "3) 球面室",
         "半径2 mの球面室。受音点は焦点縮退（中心では全壁面反射が同時刻に集中する）を"

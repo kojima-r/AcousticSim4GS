@@ -9,9 +9,11 @@ from acousticsim.report.density_report import write_report
 
 class DensityBenchmarkTests(unittest.TestCase):
     def test_density_sweep_and_html_report(self):
+        from acousticsim.benchmark.density_benchmark import SCENES
         bundle = run_density_benchmark(
             spacings=(.2, .6), rays=32, ray_batch=8,
             footprint_spacing=.15, reference_spacing=.15,
+            scenes=SCENES[:5],
         )
         self.assertEqual(bundle["schemaVersion"], 1)
         self.assertEqual(

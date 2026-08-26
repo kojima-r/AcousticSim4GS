@@ -42,6 +42,9 @@ th{color:var(--text);font-weight:600}td:first-child,th:first-child{text-align:le
 .legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
 .note{color:var(--muted);font-size:13px;max-width:880px;margin-top:20px}
 .report-nav{margin:2px 0 0;font-size:13px;color:var(--muted)}.report-nav a{color:var(--cyan)}.report-nav b{color:var(--text);font-weight:600}
+details.variants{margin:26px 0;border:1px solid var(--line);border-radius:14px;padding:6px 16px;background:color-mix(in srgb,var(--panel) 60%,transparent)}
+details.variants>summary{cursor:pointer;color:var(--cyan);font-weight:600;font-size:15px;padding:8px 0}
+details.variants[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
 </style></head><body><main>
 <p class="eyebrow">Surface-Aligned Gaussian Soft Hit</p>
 <h1>MUSIC音源定位誤差の評価</h1>
@@ -118,12 +121,23 @@ const root=document.getElementById("sections");
  </thead><tbody>${rows.join("")}</tbody></table></div>`;
  root.append(sec);
 }
+let thinRoot=null;
+function sceneTarget(scene){
+ if(!(scene.id||'').startsWith('thin-pillar'))return root;
+ if(!thinRoot){
+  const det=document.createElement('details');det.className='variants';
+  det.innerHTML='<summary>2d) 細柱の森（半径スイープ 10バリアント）のシーン別詳細を表示/非表示</summary>';
+  root.append(det);thinRoot=det;
+ }
+ return thinRoot;
+}
 for(const scene of data.scenes){
+ const target=sceneTarget(scene);
  const head=document.createElement("section");
  const meanPaths=Math.round(scene.pathStats.reduce((s,r)=>s+r.paths,0)/scene.pathStats.length);
  const meanDiffuse=Math.round(scene.pathStats.reduce((s,r)=>s+r.diffusePaths,0)/scene.pathStats.length);
  head.innerHTML=`<h2>${scene.label}</h2><p class="desc">${scene.description} — Gaussian ${scene.gaussians.toLocaleString()}点 / ${scene.clusters}クラスタ、受音点 (${scene.receiver.join(", ")})、音源リング半径 ${scene.sourceDistanceM} m、平均経路数 ${meanPaths}（うち拡散 ${meanDiffuse}）/方位。</p>`;
- root.append(head);
+ target.append(head);
  for(const arr of scene.arrays){
   const sec=document.createElement("section");
   const s=arr.summary;
@@ -134,7 +148,7 @@ for(const scene of data.scenes){
   <tr><td>インパルス</td><td>${s.impulse.meanAbsDeg.toFixed(2)}</td><td>${s.impulse.rmseDeg.toFixed(2)}</td><td>${s.impulse.maxAbsDeg.toFixed(2)}</td></tr>
   <tr><td>ホワイトノイズ</td><td>${s.noise.meanAbsDeg.toFixed(2)}</td><td>${s.noise.rmseDeg.toFixed(2)}</td><td>${s.noise.maxAbsDeg.toFixed(2)}</td></tr>
   </tbody></table></div>`;
-  root.append(sec);
+  target.append(sec);
   const holder=sec.querySelector(".charts");
   for(const[title,fn]of[[`MUSIC空間スペクトル例（真値 ${arr.example.trueAzimuthDeg.toFixed(0)}°）`,spectrumChart],["推定方位 vs 真の方位",scatterChart],["方位別の絶対定位誤差",errorChart]]){
    const wrap=document.createElement("div");wrap.className="chart-wrap";

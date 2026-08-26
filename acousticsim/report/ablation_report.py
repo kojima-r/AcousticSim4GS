@@ -21,6 +21,9 @@ h1{font-size:clamp(28px,5vw,52px);line-height:1.05;margin:10px 0 16px;letter-spa
 h2{font-size:clamp(20px,3vw,30px);margin:56px 0 8px;letter-spacing:-.02em}
 .eyebrow{color:var(--cyan);font-weight:700;letter-spacing:.16em;text-transform:uppercase}
 .lead,.axis-desc{max-width:860px;color:var(--muted);font-size:16px}
+details.variants{margin:26px 0;border:1px solid var(--line);border-radius:14px;padding:6px 16px;background:color-mix(in srgb,var(--panel) 60%,transparent)}
+details.variants>summary{cursor:pointer;color:var(--cyan);font-weight:600;font-size:15px;padding:8px 0}
+details.variants[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
 .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin:20px 0 14px}
 .chart-wrap,.table-wrap{background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:18px;padding:18px}
 .chart-wrap h3{margin:0 0 8px;font-size:14px;color:var(--muted);font-weight:600}
@@ -91,6 +94,12 @@ function drawChart(svg,axis,chart){
    fill:colors[i%colors.length],class:'point'}))})}
 const root=document.querySelector('#axes');
 for(const axis of data.axes){
+ let target=root;
+ if(axis.collapsed){
+  const det=document.createElement('details');det.className='variants';
+  det.innerHTML=`<summary>${axis.title} — クリックで表示/非表示</summary>`;
+  root.append(det);target=det;
+ }
  const section=document.createElement('section');
  const legend=axis.series.map((s,i)=>
   `<span><i style="background:${colors[i%colors.length]}"></i>${s.label}</span>`).join('');
@@ -101,7 +110,7 @@ for(const axis of data.axes){
    axis.series.flatMap(s=>s.samples.map(x=>`<tr><td>${s.label}</td>${
     axis.columns.map(c=>`<td>${fmt(x[c.key],c.fmt)}</td>`).join('')}</tr>`)).join('')
   }</tbody></table></div>`;
- root.append(section);
+ target.append(section);
  const holder=section.querySelector('.charts');
  for(const chart of axis.charts){
   const wrap=document.createElement('div');wrap.className='chart-wrap';

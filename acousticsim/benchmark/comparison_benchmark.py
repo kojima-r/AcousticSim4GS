@@ -17,6 +17,7 @@ from ..core.scenes import (
     baffle_room_gaussians, combined_shoebox_gaussians, cylinder_room_gaussians,
     shoebox_gaussians,
     sphere_gaussians,
+    THIN_PILLAR_RADII, thin_pillar_room_gaussians,
 )
 from ..core.simulator import AcousticSimulator
 from ..core.spz import SpzCloud, load_spz
@@ -119,6 +120,7 @@ def benchmark_scene(
     diffuse_enabled: bool = False,
     diffuse_rays: int = 2048,
     diffuse_max_bounces: int = 4,
+    thin_pillar_radii: tuple = THIN_PILLAR_RADII,
 ) -> tuple[dict, dict]:
     config = SimulationConfig(
         rir_seconds=.5, diffuse_enabled=diffuse_enabled,
@@ -196,6 +198,7 @@ def run_comparison_benchmark(
     diffuse_enabled: bool = False,
     diffuse_rays: int = 2048,
     diffuse_max_bounces: int = 4,
+    thin_pillar_radii: tuple = THIN_PILLAR_RADII,
 ) -> dict:
     if rays <= 0 or ray_batch <= 0 or repeats <= 0:
         raise ValueError("rays, ray_batch, and repeats must be positive")
@@ -251,6 +254,21 @@ def run_comparison_benchmark(
         torch.tensor([4.8, 3.4, 1.6], device=device),
         1000 * (time.perf_counter() - start), None,
     ))
+
+    for index, radius in enumerate(thin_pillar_radii):
+        start = time.perf_counter()
+        thin = thin_pillar_room_gaussians(
+            spacing=.30, device=device, seed=seed, radius=radius,
+        )
+        scenarios.append((
+            f"thin-pillar-r{round(radius * 100):02d}",
+            f"2d-{index + 1}) 細柱の森 r={radius:.2f}",
+            f"L字室に29本の細柱（半径{radius:.2f} m・千鳥配置、各6セクタ）を立てた室",
+            thin,
+            torch.tensor([1.2, 1.5, 1.4], device=device),
+            torch.tensor([5.4, 5.2, 1.2], device=device),
+            1000 * (time.perf_counter() - start), None,
+        ))
 
     start = time.perf_counter()
     sphere = sphere_gaussians(spacing=.30, device=device, seed=seed)
