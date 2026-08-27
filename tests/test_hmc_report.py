@@ -2,11 +2,16 @@ import unittest
 
 import torch
 
-from acousticsim.core.calibration import calibrate
-from acousticsim.core.hmc import (
-    ALPHA_REF, TRUE_ALPHA, TRUE_RHO, TRUE_SHARE, ForwardModel, derived_rho,
-    effective_sample_size, hmc_sample, make_log_posterior, material_rows,
-    unpack,
+from acousticsim.benchmark.hmc_estimation import (
+    TRUE_ALPHA, TRUE_RHO, TRUE_SHARE,
+)
+from acousticsim.core.calibration_grad import calibrate_grad
+from acousticsim.core.calibration_hmc import (
+    calibrate_hmc, effective_sample_size, hmc_sample,
+)
+from acousticsim.core.inference import (
+    ALPHA_REF, EstimationProblem, ForwardModel, derived_rho,
+    make_log_posterior, material_rows, unpack,
 )
 from acousticsim.core.acoustics import paths_to_rir
 from acousticsim.core.data import AcousticPaths, SimulationConfig
@@ -176,8 +181,8 @@ class ForwardModelTests(unittest.TestCase):
 
 
 class CalibrationInterfaceTests(unittest.TestCase):
-    """calibrate() is the MAP counterpart of hmc_sample() on the same
-    log_posterior/z0 interface."""
+    """calibrate_grad and calibrate_hmc consume the same EstimationProblem
+    (and z0) and return the same EstimationResult shape."""
 
     @classmethod
     def setUpClass(cls):
@@ -192,7 +197,7 @@ class CalibrationInterfaceTests(unittest.TestCase):
             cls.config, BANDS, max_order=2,
         )
 
-    def test_calibrate_recovers_parameters_on_synthetic_observation(self):
+    def test_grad_and_hmc_share_problem_and_result_shape(self):
         true_reflect = torch.full((6,), .65, dtype=torch.float64)
         true_share = torch.full((6,), 1 / 9, dtype=torch.float64)
         true_rho = float(derived_rho(true_reflect, true_share)[0])
@@ -203,18 +208,61 @@ class CalibrationInterfaceTests(unittest.TestCase):
             observed.shape, generator=generator, dtype=torch.float64,
         )
         sigma_ref = float(.01 * observed.abs().max())
-        log_posterior = make_log_posterior(self.model, observed, 1., sigma_ref)
-        z0 = torch.zeros(15, dtype=torch.float64)
-        z_map, losses = calibrate(log_posterior, z0, steps=300)
+        problem = EstimationProblem(self.model, observed, 1., sigma_ref)
+        self.assertEqual(problem.z_dim, 15)
+        grad_result = calibrate_grad(problem, steps=300)
+        losses = grad_result.diagnostics["losses"]
         self.assertLess(losses[-1], losses[0])
-        reflect, share, alpha, scale, sigma = unpack(z_map, 1., sigma_ref)
-        rho = derived_rho(reflect, share)
-        self.assertLess(float((rho - true_rho).abs().mean()), .05)
-        self.assertLess(float(alpha), 5e-3)
-        # Same interface: the MAP vector seeds hmc_sample directly.
-        chain, acceptance, _ = hmc_sample(
-            log_posterior, z_map, warmup=30, samples=30, leapfrog=6, seed=3)
-        self.assertGreater(acceptance, .2)
+        self.assertLess(
+            float((grad_result.parameters.rho - true_rho).abs().mean()), .05)
+        self.assertLess(float(grad_result.parameters.alpha), 5e-3)
+        # Same interface: the MAP vector seeds calibrate_hmc directly, and
+        # the HMC result carries the same parameter container.
+        hmc_result = calibrate_hmc(
+            problem, z0=grad_result.z, warmup=30, samples=30, leapfrog=6,
+            seed=3)
+        self.assertGreater(hmc_result.diagnostics["acceptance"], .2)
+        self.assertEqual(hmc_result.chain.shape, (30, 15))
+        self.assertLess(
+            float((hmc_result.parameters.rho - true_rho).abs().mean()), .06)
+        torch.testing.assert_close(
+            hmc_result.parameters.material.sum(-1),
+            torch.ones(6, dtype=torch.float64))
+
+    def test_from_observation_anchors_reference_scales(self):
+        observed = 2.5 * self.model.rir(
+            self.model.gen_reflect, self.model.gen_share,
+            torch.tensor(self.config.air_absorption, dtype=torch.float64),
+            torch.tensor(1., dtype=torch.float64))
+        problem = EstimationProblem.from_observation(self.model, observed)
+        self.assertAlmostEqual(problem.scale_ref, 2.5, places=6)
+        self.assertAlmostEqual(problem.template_residual, 0., places=6)
+
+    def test_simulator_gain_model_reproduces_traced_gains(self):
+        # gain_model="simulator" keeps the traced gains (cover factors
+        # included): at the generation material the fast synthesis equals
+        # paths_to_rir on the frozen paths as-is.
+        model = ForwardModel(
+            shoebox_gaussians(spacing=.4, dtype=torch.float64),
+            torch.tensor([1.2, 1.5, 1.4], dtype=torch.float64),
+            torch.tensor([4.7, 3.6, 1.2], dtype=torch.float64),
+            self.config, BANDS, max_order=2, gain_model="simulator",
+        )
+        fast = model.rir(
+            model.gen_reflect, model.gen_share,
+            torch.tensor(self.config.air_absorption, dtype=torch.float64),
+            torch.tensor(1., dtype=torch.float64))
+        frozen = model.frozen_paths
+        # Reference: the simulator's own traced gains, with the model's
+        # documented direct-arrival ceil rounding applied.
+        reference = paths_to_rir(AcousticPaths(
+            model.lengths, model.arrivals, frozen.directions,
+            frozen.band_gains.to(torch.float64), frozen.reflection_orders,
+            frozen.cluster_history, diffuse=frozen.diffuse,
+        ), model.bands, model.config)[0]
+        torch.testing.assert_close(
+            fast, reference, rtol=1e-8,
+            atol=1e-10 * float(reference.abs().max()))
 
 
 class DiffuseForwardModelTests(unittest.TestCase):

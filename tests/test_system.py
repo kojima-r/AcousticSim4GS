@@ -5,7 +5,8 @@ import unittest
 import torch
 
 from acousticsim.core.acoustics import real_sh
-from acousticsim.core.calibration import calibrate_material
+from acousticsim.core.calibration_grad import calibrate_grad
+from acousticsim.core.inference import EstimationProblem, ForwardModel
 from acousticsim.core.data import GaussianSurface, SimulationConfig
 from acousticsim.core.geometry import GaussianIndex, soft_hit
 from acousticsim.core.scenes import shoebox_gaussians
@@ -126,12 +127,26 @@ class AcousticSimTests(unittest.TestCase):
         self.assertTrue(torch.equal(moved.centers[0], torch.tensor([1., 2., 3.])))
 
     def test_calibration_and_crossfade(self):
-        logits = torch.zeros(1, 2, 4)
-        factors = torch.ones(1, 1, 2)
-        observed = torch.full((1, 2), .8)
-        result, history = calibrate_material(logits, factors, observed, steps=30)
+        # Full-simulator material calibration: the forward model in
+        # gain_model="simulator" reproduces AcousticSimulator's own gains,
+        # and calibrate_grad fits the material against a simulator IR.
+        surface = shoebox_gaussians(spacing=.4, dtype=torch.float64)
+        model = ForwardModel(
+            surface, torch.tensor([1.2, 1.5, 1.4], dtype=torch.float64),
+            torch.tensor([4.7, 3.6, 1.2], dtype=torch.float64),
+            SimulationConfig(rir_seconds=.1), self.bands, max_order=2,
+            gain_model="simulator",
+        )
+        true_reflect = torch.full((6,), .65, dtype=torch.float64)
+        true_share = torch.full((6,), 1 / 9, dtype=torch.float64)
+        observed = model.rir(
+            true_reflect, true_share, torch.tensor(1e-4), torch.tensor(1.))
+        problem = EstimationProblem.from_observation(model, observed)
+        result = calibrate_grad(problem, steps=500)
+        history = result.diagnostics["losses"]
         self.assertLess(history[-1], history[0])
-        self.assertTrue(torch.allclose(result.sum(-1), torch.ones(1, 2), atol=1e-6))
+        self.assertLess(
+            float((result.parameters.rho - .7601).abs().mean()), .05)
         old, new = torch.zeros(10), torch.ones(10)
         mixed = crossfade_rir(old, new, 5)
         self.assertEqual(float(mixed[0]), 0.)

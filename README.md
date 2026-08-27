@@ -15,7 +15,8 @@ PyTorchで実装した初期版です。CPU/CUDAで同じAPIを利用できま�
 - 経路長、到達時刻、DOA、帯域利得、反射履歴
 - モノラル、任意次数Ambisonics、マイクアレイRIR
 - EDT/T20/T30/C50/C80等のRIR指標
-- 動的剛体変換、RIRクロスフェード、材料微分キャリブレーション
+- 動的剛体変換、RIRクロスフェード、パラメータ較正（calibrate_grad/calibrate_hmc、
+  フルシミュレータ利得モデルへの切替 gain_model="simulator" 対応）
 
 初期版では高次Monte Carlo反射、FDN、HRTFデコード、厳密な階層BVHは未実装です。
 `GaussianIndex` はGPUテンソル化AABB broad phaseであり、将来のCUDA BVHと交換可能です。
@@ -272,8 +273,10 @@ Hitの微分可能なRIR合成 y=RIR(θ)+ε を順モデルとして、θ＝帯�
 ρ_b=√(R_b(1−d_b)) は導出量）・空気吸収α・グローバルスケールs・ノイズσ の
 事後分布を Hamiltonian Monte Carlo（純PyTorch実装: leapfrog＋デュアル平均化
 ステップ＋対角質量適応＋軌道長ジッタ）で推定します。さらに同一の対数事後を
-Adam で最大化する勾配較正（MAP点推定、`acousticsim.core.calibration.calibrate`。
-`hmc_sample` と同じ log_posterior・初期値インターフェース）を各シーンで実行し、
+Adam で最大化する勾配較正（MAP点推定、`acousticsim.core.calibration_grad.calibrate_grad`。
+`calibration_hmc.calibrate_hmc` と対のインターフェースで、共通の
+`EstimationProblem`（core/inference.py）を受け取り同形の `EstimationResult` を
+返す）を各シーンで実行し、
 レポートで点推定と事後分布を比較します（パラメータ表の較正列・分布上の
 青破線マーカー・IR包絡の較正系列・残差の3段比較）。経路幾何（長さ・反射次数・
 到達時刻）は3DGSで一度だけ計算して固定し、勾配は自動微分がRIR合成

@@ -25,7 +25,8 @@ step size + diagonal mass adaptation) explores the posterior
 
 jointly over the material (R_b, d_b; 6 bands each), alpha, s and the
 noise scale sigma. The same log posterior is also maximized with Adam
-(``acousticsim.core.calibration.calibrate``, a MAP point estimate) both as
+(``acousticsim.core.calibration_grad.calibrate_grad``, a MAP point
+estimate) both as
 the HMC initialization and as a gradient-calibration baseline that the
 report compares against the posterior.
 
@@ -53,14 +54,23 @@ from pathlib import Path
 
 import torch
 
-from ..core.calibration import calibrate
+import math
+
+from ..core.calibration_grad import calibrate_grad
+from ..core.calibration_hmc import calibrate_hmc, effective_sample_size
 from ..core.data import SimulationConfig
-from ..core.hmc import (
-    ALPHA_REF, TRUE_ALPHA, TRUE_RHO, TRUE_SHARE, ForwardModel, derived_rho,
-    effective_sample_size, hmc_sample, make_log_posterior, unpack,
+from ..core.inference import (
+    ALPHA_REF, EstimationProblem, ForwardModel, derived_rho,
 )
 from ..core.rooms import ROOM_BUILDERS, THIN_PILLAR_ROOM_IDS
 from ..util.ir_series import _envelope
+
+# Ground truth of the AcoustiX-matched observations (experiment-side
+# constants; the inference machinery itself is truth-agnostic).
+TRUE_RHO = math.sqrt(.72)     # effective amplitude reflectivity of both engines
+TRUE_REFLECT = .72            # reflected-energy fraction of the matched runs
+TRUE_SHARE = 0.               # diffuse share of the matched runs (scattering off)
+TRUE_ALPHA = 1e-4             # 1/m air absorption of the matched runs
 
 BANDS = (125., 250., 500., 1000., 2000., 4000.)
 
@@ -127,7 +137,6 @@ def infer_scene(
         config, bands, max_order=max_order,
     )
     band_count = len(BANDS)
-    dim = 2 * band_count + 3
     rho_truth = [TRUE_RHO] * band_count
     share_truth = [TRUE_SHARE] * band_count
     scale_truth = None
@@ -155,38 +164,33 @@ def infer_scene(
             clean.shape, generator=noise_gen, dtype=torch.float64,
         )
 
-    # Reference scales: least-squares fit at the generation-time material
-    # initializes the global scale; sigma_ref from that fit's residual.
-    with torch.no_grad():
-        template = model.rir(
-            model.gen_reflect, model.gen_share,
-            torch.tensor(TRUE_ALPHA), torch.tensor(1.),
-        )
-        scale_ref = float((observed @ template) / (template @ template).clamp_min(1e-30))
-        residual0 = float((observed - scale_ref * template).norm() / observed.norm())
-        sigma_ref = float((observed - scale_ref * template).std().clamp_min(1e-12))
-
-    log_posterior = make_log_posterior(model, observed, scale_ref, sigma_ref)
+    # Shared estimation problem: reference scales come from the
+    # generation-material least-squares fit inside from_observation.
+    problem = EstimationProblem.from_observation(model, observed)
+    scale_ref, sigma_ref = problem.scale_ref, problem.sigma_ref
+    residual0 = problem.template_residual
     # Gradient calibration (MAP): same log posterior maximized with Adam.
     # It doubles as the HMC initialization (keeps the warmup out of
     # pathological regions) and as the point-estimate baseline the report
     # compares against the posterior.
-    z_map, losses = calibrate(
-        log_posterior, torch.zeros(dim, dtype=torch.float64),
-        steps=CALIBRATION_STEPS, learning_rate=CALIBRATION_LR,
+    grad_result = calibrate_grad(
+        problem, steps=CALIBRATION_STEPS, learning_rate=CALIBRATION_LR,
     )
+    losses = grad_result.diagnostics["losses"]
+    cal = grad_result.parameters
+    cal_rho, cal_share = cal.rho, cal.share
+    cal_alpha, cal_scale, cal_sigma = cal.alpha, cal.scale, cal.sigma
     with torch.no_grad():
-        cal_reflect, cal_share, cal_alpha, cal_scale, cal_sigma = unpack(
-            z_map, scale_ref, sigma_ref,
-        )
-        cal_rho = derived_rho(cal_reflect, cal_share)
-        cal_prediction = model.rir(cal_reflect, cal_share, cal_alpha, cal_scale)
-        residual_cal = float((observed - cal_prediction).norm() / observed.norm())
+        cal_prediction = problem.predict(cal)
+    residual_cal = problem.residual(cal)
 
-    chain, acceptance, step = hmc_sample(
-        log_posterior, z_map, warmup=warmup, samples=samples,
+    hmc_result = calibrate_hmc(
+        problem, z0=grad_result.z, warmup=warmup, samples=samples,
         leapfrog=leapfrog, seed=seed,
     )
+    chain = hmc_result.chain
+    acceptance = hmc_result.diagnostics["acceptance"]
+    step = hmc_result.diagnostics["step"]
 
     reflect_chain = torch.sigmoid(chain[:, :band_count])
     share_chain = torch.sigmoid(chain[:, band_count:2 * band_count])
