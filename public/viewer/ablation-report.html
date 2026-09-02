@@ -30,11 +30,22 @@ th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-size:11
 @media(max-width:700px){main{padding:30px 14px}}
 
 .report-nav{margin:2px 0 0;font-size:13px;color:var(--muted)}.report-nav a{color:var(--cyan)}.report-nav b{color:var(--text);font-weight:600}
+details.guide{margin:18px 0;border:1px solid var(--line);border-radius:14px;padding:6px 18px;background:color-mix(in srgb,var(--panel) 70%,transparent)}
+details.guide>summary{cursor:pointer;color:var(--cyan);font-weight:700;font-size:15px;padding:8px 0}
+details.guide[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
+details.guide h3{margin:12px 0 4px;font-size:14px;color:var(--cyan)}
+details.guide p,details.guide li{color:var(--muted);font-size:13.5px;line-height:1.7}
+details.guide ul{margin:6px 0 12px;padding-left:20px}
+details.guide b{color:var(--text)}
 </style></head><body><main>
 <div class="eyebrow">AcousticSim4GS / ablation study</div>
 <h1>Gaussian広がり・クラスタ数<br>アブレーションレポート</h1>
-<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <b>アブレーション</b> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a></p>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <b>アブレーション</b> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a> / <a href="hmc-alg-report.html">HMC手法詳細</a></p>
 <p class="lead">Surface-Aligned Gaussian Soft Hit方式の主要パラメータを1つずつ変化させ、表面被覆（透過率）、音響経路探索、RIR指標、計算時間への影響を測定した。基準設定: 点間隔 <span id="spacing"></span> m、Gaussian σ <span id="sigma"></span> m、support σ 3.0、法線ゲート 25°、最大3次反射。</p>
+<details class="guide" open><summary>実験設定と結果の見方</summary>
+<h3>実験設定</h3><p>基準設定（点間隔 0.30 m — σ軸のみ 0.60 m、σ=0.174 m、support σ=3、法線ゲート25°、最大3次反射、レイ1024本、シード固定）から、<b>各節のパラメータを1つだけ</b>変化させる。透過率系は密度レポートと同じレイ測定、経路系は音源→受音点の鏡像法列挙＋支持・遮蔽検証、RIR指標は合成RIRから算出。細柱の森の柱半径軸は下部のトグル内。</p>
+<h3>結果の見方</h3><ul><li><b>各節の折れ線（3枚）</b> — 横軸: その節で変化させたパラメータ（表の第1列と同じ）、縦軸: 図タイトルの指標。色はシーン（凡例）。</li><li><b>縦軸の意味</b> — 透過率%（低いほど被覆が良い）／有効パス数（支持・遮蔽検証を通過した経路数）／探索+RIR時間 ms（計算コスト）／RIRエネルギー dB。</li><li><b>表</b> — 全サンプルの数値。C50/C80（明瞭度指標 dB）も併記。</li><li><b>読み方の例</b> — σ/点間隔比が約0.3を下回ると透過率が急増（被覆の隙間）。最大次数を上げるとパス数・エネルギーは増えるが、クラスタ数が多いシーンでは探索時間が指数的に増える。</li></ul>
+</details>
 <div id="axes"></div>
 <p class="note"><b>測定条件:</b> device=<span id="device"></span>、レイ数 <span id="rays"></span>、seed <span id="seed"></span>、帯域 125–4000 Hz。透過率は形状表面へ向けたレイのSoft Hit未検出率。パス探索はscan-faithful境界（有限Gaussian支持＋全区間遮蔽検証）で実施。
 <a href="density-report.html">密度レポート</a> / <a href="acoustix-comparison.html">AcoustiX比較レポート</a> / <a href="./">4シーン3Dビューワ</a></p>

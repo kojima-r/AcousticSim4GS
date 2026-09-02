@@ -11,11 +11,22 @@ details.variants{margin:26px 0;border:1px solid var(--line);border-radius:14px;p
 details.variants>summary{cursor:pointer;color:var(--cyan);font-weight:600;font-size:15px;padding:8px 0}
 details.variants[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
 .report-nav{margin:2px 0 0;font-size:13px;color:var(--muted)}.report-nav a{color:var(--cyan)}.report-nav b{color:var(--text);font-weight:600}
+details.guide{margin:18px 0;border:1px solid var(--line);border-radius:14px;padding:6px 18px;background:color-mix(in srgb,var(--panel) 70%,transparent)}
+details.guide>summary{cursor:pointer;color:var(--cyan);font-weight:700;font-size:15px;padding:8px 0}
+details.guide[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
+details.guide h3{margin:12px 0 4px;font-size:14px;color:var(--cyan)}
+details.guide p,details.guide li{color:var(--muted);font-size:13.5px;line-height:1.7}
+details.guide ul{margin:6px 0 12px;padding-left:20px}
+details.guide b{color:var(--text)}
 </style></head><body><main>
 <div class="eyebrow">AcousticSim4GS / density study</div>
 <h1>3DGS密度と<br>反射面透過率</h1>
-<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <b>密度・透過率</b> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a></p>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <b>密度・透過率</b> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a> / <a href="hmc-alg-report.html">HMC手法詳細</a></p>
 <p class="lead">Gaussianの広がりを固定し、点間隔だけを変えたとき、形状表面へ向けたレイがSoft Hitを得られず通過する割合を測定した。値が低いほど反射面の被覆が高い。</p>
+<details class="guide" open><summary>実験設定と結果の見方</summary>
+<h3>実験設定</h3><p>各シーンで、音源位置から「基準間隔（<b>0.10 m</b>）の高密度表面に必ず当たる」方向のレイを<b>1024本</b>（バッチ64）選び、<b>点間隔だけ</b>を 0.30 / 0.45 / 0.60 / 0.90 / 1.20 m に変えた同一形状に同じ方向群を再利用して Soft Hit の成立数を数える。Gaussian の広がりは σ=0.174 m（0.30 m 間隔の既定値）に固定、乱数シード固定。<b>透過率＝Soft Hit 未検出レイ数 ÷ 総レイ数</b>。シーンは主要5種＋細柱の森10種（下部トグル）。</p>
+<h3>結果の見方</h3><ul><li><b>サマリカード</b> — 各シーンの「最密→最疎」での透過率変化。左の値が高密度側。</li><li><b>折れ線グラフ</b> — 横軸: Gaussian点数（対数。右ほど高密度＝点間隔が小さい）、縦軸: 透過率%（0%が完全被覆）。色はシーン。高密度側では0%に張り付き、点数が減ると立ち上がる — <b>立ち上がりの位置がそのシーンに必要な密度</b>を示す。</li><li><b>表</b> — 1行＝シーン×点間隔。Hit/透過はレイ本数の内訳、計算時間はそのレイ集合のSoft Hit計算時間(ms)。</li><li><b>細柱の森トグル</b> — 同じ軸で半径10種（色は半径順のグラデーション）。半径が細いほど柱のスプラットが細かくなり総点数は増える。</li></ul>
+</details>
 <div class="grid" id="summary"></div>
 <section class="chart-wrap"><div class="legend" id="legend"></div><svg id="chart" viewBox="0 0 1000 520" role="img" aria-label="Gaussian点数と透過率の折れ線グラフ"></svg></section>
 <section class="table-wrap"><table><thead><tr><th>シーン</th><th>点間隔 (m)</th><th>Gaussian数</th><th>Hit</th><th>透過</th><th>透過率</th><th>計算時間 (ms)</th></tr></thead><tbody id="rows"></tbody></table></section>

@@ -35,11 +35,22 @@ canvas{width:100%;height:560px;display:block;border-radius:16px;cursor:grab}
 .note{color:var(--muted);font-size:13px;max-width:860px;margin-top:18px}
 
 .report-nav{margin:2px 0 0;font-size:13px;color:var(--muted)}.report-nav a{color:var(--cyan)}.report-nav b{color:var(--text);font-weight:600}
+details.guide{margin:18px 0;border:1px solid var(--line);border-radius:14px;padding:6px 18px;background:color-mix(in srgb,var(--panel) 70%,transparent)}
+details.guide>summary{cursor:pointer;color:var(--cyan);font-weight:700;font-size:15px;padding:8px 0}
+details.guide[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
+details.guide h3{margin:12px 0 4px;font-size:14px;color:var(--cyan)}
+details.guide p,details.guide li{color:var(--muted);font-size:13.5px;line-height:1.7}
+details.guide ul{margin:6px 0 12px;padding-left:20px}
+details.guide b{color:var(--text)}
 </style></head><body><main>
 <p class="eyebrow">Surface-Aligned Gaussian Soft Hit</p>
 <h1>3DGS クラスタリング可視化</h1>
-<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <b>クラスタリング</b> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a></p>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <b>クラスタリング</b> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a> / <a href="hmc-alg-report.html">HMC手法詳細</a></p>
 <p class="lead">各シーンのGaussian点群を音響クラスタ（image-source列挙とSoft Hit統合の平面近似単位）ごとに色分けして表示する。凡例のクラスタをクリックすると表示/非表示を切り替えられる。</p>
+<details class="guide" open><summary>実験設定と結果の見方</summary>
+<h3>実験設定</h3><p>各シーンを点間隔 0.30 m で生成し（sample.spz は不透明度上位30,000点、法線6方向×位置2ビン）、スプラット点群を<b>クラスタ（鏡像法の反射平面の単位）</b>ごとに色分けして表示する。表示は最大30,000点に間引き。</p>
+<h3>結果の見方</h3><ul><li><b>3D表示</b> — 点の色＝クラスタid。<b>ドラッグ＝回転、ホイール＝ズーム、Near clip スライダ＝手前のスプラットを切って内部を見る</b>。</li><li><b>凡例チップ</b> — クリックでそのクラスタの表示/非表示。「すべて表示」「視点リセット」ボタンあり。</li><li><b>見るべき点</b> — 面単位で色が綺麗に分かれていれば鏡像法の平面近似が意図どおり（例: 長方形室=6色、細柱の森=壁8＋柱ごとに6セクタ=182クラスタ、球面=分割数ぶんのパッチ）。1つの物理面に複数色が混ざる場合はクラスタリング不足。</li></ul>
+</details>
 <div class="tabs" id="tabs"></div>
 <details class="variants" id="thinTabsBox" style="display:none"><summary>2d) 細柱の森（半径スイープ 10バリアント）のタブを表示/非表示</summary><div class="tabs" id="thinTabs"></div></details>
 <p class="scene-desc" id="sceneDesc"></p>

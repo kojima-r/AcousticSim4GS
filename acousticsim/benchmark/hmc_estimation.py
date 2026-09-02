@@ -287,7 +287,8 @@ def build_report(
     scene_ids=(
         "synthetic-rectangle", "synthetic-combined-rectangles",
         "synthetic-cylinder-room", "synthetic-baffle-room", "synthetic-sphere",
-        "rectangle", "combined-rectangles",
+        "rectangle", "combined-rectangles", "cylinder-room", "baffle-room",
+        "sphere",
         *THIN_PILLAR_ROOM_IDS,
     ),
     device="cpu", spacing=.30, seed=7, max_order=3,

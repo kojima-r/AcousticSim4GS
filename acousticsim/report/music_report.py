@@ -45,11 +45,22 @@ th{color:var(--text);font-weight:600}td:first-child,th:first-child{text-align:le
 details.variants{margin:26px 0;border:1px solid var(--line);border-radius:14px;padding:6px 16px;background:color-mix(in srgb,var(--panel) 60%,transparent)}
 details.variants>summary{cursor:pointer;color:var(--cyan);font-weight:600;font-size:15px;padding:8px 0}
 details.variants[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
+details.guide{margin:18px 0;border:1px solid var(--line);border-radius:14px;padding:6px 18px;background:color-mix(in srgb,var(--panel) 70%,transparent)}
+details.guide>summary{cursor:pointer;color:var(--cyan);font-weight:700;font-size:15px;padding:8px 0}
+details.guide[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
+details.guide h3{margin:12px 0 4px;font-size:14px;color:var(--cyan)}
+details.guide p,details.guide li{color:var(--muted);font-size:13.5px;line-height:1.7}
+details.guide ul{margin:6px 0 12px;padding-left:20px}
+details.guide b{color:var(--text)}
 </style></head><body><main>
 <p class="eyebrow">Surface-Aligned Gaussian Soft Hit</p>
 <h1>MUSIC音源定位誤差の評価</h1>
-<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <b>MUSIC定位</b> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a></p>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <b>MUSIC定位</b> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a> / <a href="hmc-alg-report.html">HMC手法詳細</a></p>
 <p class="lead" id="lead"></p>
+<details class="guide" open><summary>実験設定と結果の見方</summary>
+<h3>実験設定</h3><p>各シーンで受音点のまわりの<b>リング上12方位</b>（半径はシーン説明に記載、方位オフセット7.5°）に音源を置き、<b>インパルス</b>と<b>白色雑音1秒</b>（シード固定）の2信号でアレイ収録を合成（拡散反射あり、散乱レイ2048本）。定位は広帯域 SEVD-MUSIC（500–5500 Hz、STFT 512/256、音源数1、方位格子1°）で、ステアリングベクトルにも収録と同一の受音伝達関数を使用する（モデル整合条件）。</p>
+<h3>結果の見方</h3><ul><li><b>MUSIC空間スペクトル（例）</b> — 横軸: 方位deg（0–360）、縦軸: 正規化パワーdB（0=最大）。曲線のピーク位置＝推定方位、<b>縦破線＝真の方位</b>。鋭い単峰でピークが破線に重なるのが理想。</li><li><b>推定方位 vs 真の方位</b> — 横軸: 真の方位、縦軸: 推定方位（deg）。<b>対角破線上＝誤差ゼロ</b>。対角から外れた点がその方位の失敗。色は信号（インパルス/雑音）。</li><li><b>方位別の絶対誤差</b> — 横軸: 真の方位、縦軸: |誤差| deg。柱やスクリーンに遮蔽される方位で山ができる（シーン説明の遮蔽条件と対応）。</li><li><b>表・シーン横断サマリ</b> — 12方位の平均絶対誤差 / RMSE / 最大（deg）、信号別。アレイ3種（円形幾何 / tamago最近傍 / tamago球面調和補間）の比較。</li></ul>
+</details>
 <div id="sections"></div>
 <p class="note" id="footNote"></p>
 </main>

@@ -25,11 +25,22 @@ th{color:var(--text);font-weight:600}td:first-child,th:first-child{text-align:le
 .note{color:var(--muted);font-size:13px;max-width:880px;margin-top:20px}
 
 .report-nav{margin:2px 0 0;font-size:13px;color:var(--muted)}.report-nav a{color:var(--cyan)}.report-nav b{color:var(--text);font-weight:600}
+details.guide{margin:18px 0;border:1px solid var(--line);border-radius:14px;padding:6px 18px;background:color-mix(in srgb,var(--panel) 70%,transparent)}
+details.guide>summary{cursor:pointer;color:var(--cyan);font-weight:700;font-size:15px;padding:8px 0}
+details.guide[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
+details.guide h3{margin:12px 0 4px;font-size:14px;color:var(--cyan)}
+details.guide p,details.guide li{color:var(--muted);font-size:13.5px;line-height:1.7}
+details.guide ul{margin:6px 0 12px;padding-left:20px}
+details.guide b{color:var(--text)}
 </style></head><body><main>
 <p class="eyebrow">Surface-Aligned Gaussian Soft Hit</p>
 <h1>受音伝達関数によるIR計測例</h1>
-<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <b>受音伝達関数</b> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a></p>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <b>受音伝達関数</b> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a> / <a href="hmc-alg-report.html">HMC手法詳細</a></p>
 <p class="lead" id="lead"></p>
+<details class="guide" open><summary>実験設定と結果の見方</summary>
+<h3>実験設定</h3><p>長方形室（6×5×3 m）の同一の音源→受音点・同一の経路集合（リード文に経路数・直接音到達時刻）から、受音伝達関数だけを差し替えて5方式のIRを合成する（mono / 2ch HRTF / 8ch円形アレイ / 8ch線形アレイ / 実測 tamago_rectf）。波形は方式ごとにピーク正規化。アレイの体前方は +x、左が +y。</p>
+<h3>結果の見方</h3><ul><li><b>アレイ形状（上面図）</b> — 横軸x・縦軸y (m)。点＝素子位置。方位の基準（+x=正面）を確認する図。</li><li><b>各チャネルIR</b> — 横軸: 時間ms（0–50）、縦: チャネルごとに縦にずらした正規化波形。最初の立ち上がり＝直接音。<b>チャネル間の立ち上がりのズレ＝到達時間差</b>（アレイの向き・素子間隔を反映）。</li><li><b>直接音ズーム</b> — 横軸: 直接音付近の時間ms、縦: 正規化振幅(±1)。波形の左右ズレ＝チャネル間遅延（ITD相当）、高さの差＝レベル差（HRTFの頭部遮蔽など）。</li><li><b>チャネル別スペクトル</b> — 横軸: 周波数Hz（対数、100–20k）、縦: dB（1/6オクターブ平滑・ピーク基準）。tamago_rectf は計測帯域8 kHzまでなのでそれ以上は減衰。</li><li><b>表</b> — ch / 直接音ピーク到達(ms) / ピーク振幅（正規化） / RMSレベル(dB)。</li></ul>
+</details>
 <div id="sections"></div>
 <p class="note" id="footNote"></p>
 </main>

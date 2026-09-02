@@ -70,11 +70,22 @@ details.variants[open]>summary::before{content:"▾ "}
 details.variants>summary:hover{color:var(--text)}
 details.variants section{margin:8px 0 30px}
 details.variants section>h3{font-size:clamp(16px,2.2vw,22px);margin:20px 0 6px;letter-spacing:-.02em}
+details.guide{margin:18px 0;border:1px solid var(--line);border-radius:14px;padding:6px 18px;background:color-mix(in srgb,var(--panel) 70%,transparent)}
+details.guide>summary{cursor:pointer;color:var(--cyan);font-weight:700;font-size:15px;padding:8px 0}
+details.guide[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
+details.guide h3{margin:12px 0 4px;font-size:14px;color:var(--cyan)}
+details.guide p,details.guide li{color:var(--muted);font-size:13.5px;line-height:1.7}
+details.guide ul{margin:6px 0 12px;padding-left:20px}
+details.guide b{color:var(--text)}
 </style></head><body><main>
 <p class="eyebrow">Surface-Aligned Gaussian Soft Hit</p>
 <h1>メッシュ再構成とAcoustiX音響比較</h1>
-<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <b>メッシュ再構成</b> / <a href="hmc-report.html">HMC推定</a></p>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <a href="acoustix-comparison.html">AcoustiX比較</a> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <b>メッシュ再構成</b> / <a href="hmc-report.html">HMC推定</a> / <a href="hmc-alg-report.html">HMC手法詳細</a></p>
 <p class="lead" id="lead"></p>
+<details class="guide" open><summary>実験設定と結果の見方</summary>
+<h3>実験設定</h3><p>スプラットから「TSDF融合＋マーチング四面体」（ボクセル0.05 m）でメッシュを再構成し、AcoustiXを<b>解析メッシュ（真の形状）</b>と<b>再構成メッシュ</b>の両方で同一条件実行、<b>3DGS Soft Hit はメッシュを経ずに直接</b>計算する。<b>Δ再メッシュ化＝AcoustiX(再構成)−AcoustiX(解析)</b>＝再構成誤差が音響に与える影響、<b>Δ3DGS＝3DGS−AcoustiX(解析)</b>＝手法自体の差。両者の比較で「メッシュ化を経ない利点」を分離する。</p>
+<h3>結果の見方</h3><ul><li><b>冒頭の半径スイープ（細柱の森）</b> — 横軸: 柱半径 r (m)。<b>左ほど細く再構成が困難</b>。縦軸は各図タイトルの指標: 再構成rms(mm、水平破線50mm＝ボクセル寸法)、有効経路数（3系列: 3DGS/AXメッシュ/AX解析）、|ΔTOA|(ms)、解析経路の再現率、ΔC50/ΔC80(dB)、ΔRT60(s)。<b>縦破線 r=0.075（直径3ボクセル）より左で再構成系（琥珀）が劣化し、3DGS（シアン）は平坦のまま</b>＝スプラットが半径に追従する。</li><li><b>シーン別詳細（トグル内）</b> — 3D表示はドラッグ回転・Near clipスライダで再構成メッシュの欠損（薄板）や肥大（細柱）を目視確認。</li><li><b>IR包絡 / Schroeder減衰 / スペクトル</b> — 軸はAcoustiX比較レポートと同じ（時間ms×正規化包絡、時間ms×dB、周波数Hz×dB）。</li><li><b>表</b> — 幾何誤差（頂点→解析曲面距離のRMS/P95/最大）と、TOA・C50/C80・帯域エネルギーのΔ列。Δ再メッシュ化が大きくΔ3DGSが小さい行が「メッシュ化がボトルネック」の証拠。</li></ul>
+</details>
 <div id="sections"></div>
 <p class="note" id="footNote"></p>
 </main>

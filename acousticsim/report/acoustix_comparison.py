@@ -56,11 +56,22 @@ th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-size:11
 details.variants{margin:26px 0;border:1px solid var(--line);border-radius:14px;padding:6px 16px;background:color-mix(in srgb,var(--panel) 60%,transparent)}
 details.variants>summary{cursor:pointer;color:var(--cyan);font-weight:600;font-size:15px;padding:8px 0}
 details.variants[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
+details.guide{margin:18px 0;border:1px solid var(--line);border-radius:14px;padding:6px 18px;background:color-mix(in srgb,var(--panel) 70%,transparent)}
+details.guide>summary{cursor:pointer;color:var(--cyan);font-weight:700;font-size:15px;padding:8px 0}
+details.guide[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
+details.guide h3{margin:12px 0 4px;font-size:14px;color:var(--cyan)}
+details.guide p,details.guide li{color:var(--muted);font-size:13.5px;line-height:1.7}
+details.guide ul{margin:6px 0 12px;padding-left:20px}
+details.guide b{color:var(--text)}
 </style></head><body><main>
 <div class="eyebrow">AcousticSim4GS × AcoustiX</div>
 <h1>3DGS Soft Hit と<br>AcoustiXのIR比較</h1>
-<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <b>AcoustiX比較</b> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a></p>
+<p class="report-nav">レポート: <a href="./">3Dビューワ</a> / <a href="alg-report.html">アルゴリズム</a> / <a href="density-report.html">密度・透過率</a> / <a href="ablation-report.html">アブレーション</a> / <b>AcoustiX比較</b> / <a href="cluster-report.html">クラスタリング</a> / <a href="receiver-report.html">受音伝達関数</a> / <a href="music-report.html">MUSIC定位</a> / <a href="mesh-comparison.html">メッシュ再構成</a> / <a href="hmc-report.html">HMC推定</a> / <a href="hmc-alg-report.html">HMC手法詳細</a></p>
 <p class="lead">同一形状の3室（長方形・L字・球面）・同一音源/受音点・同等材料（振幅反射率 <span id="refl"></span>）で、3DGS Surface-Aligned Gaussian Soft Hit方式のImpulse Responseと、メッシュ幾何を用いる音響レイトレーシングシミュレータ <b>AcoustiX</b>（Sionna RTベース、NeurIPS'24 AVR）を比較した。各エンジン2条件の計4系列: 3DGSは<b>基準</b>（最大3次反射・鏡面のみ）と<b>高精細</b>（部屋別に反射次数を引き上げて画像法を列挙し、さらに確率的散乱レイによる拡散反射を加えた設定。各室の表「最大反射次数」参照）、AcoustiXは<b>一致条件</b>（3DGS基準と同じ最大3次反射・音速343 m/s・散乱/ノイズ無効）と<b>標準設定</b>（AcoustiX既定のmax_depth 10・50kレイ・散乱/ノイズ/反射符号ランダム化・音速343.8 m/s。IR長のみ0.5 sに延長）。波形・減衰・スペクトルは各系列のピークで正規化。</p>
+<details class="guide" open><summary>実験設定と結果の見方</summary>
+<h3>実験設定</h3><p>全室で音源・受音点・材料（振幅反射率0.849）・IR合成カーネル（励振テンプレート・端数遅延処理）を両エンジンで一致させ、各室4系列を比較する: <b>3DGS基準</b>（最大3次・鏡面のみ）↔ <b>AcoustiX一致条件</b>（同じ3次・決定的）が厳密比較、<b>3DGS高精細</b>（部屋別に次数引き上げ＋散乱レイ2048本の拡散）↔ <b>AcoustiX標準設定</b>（max_depth 10・散乱/ノイズあり）が実用比較。詳細条件はページ末尾の「条件」を参照。細柱の森10室は下部のトグル内。</p>
+<h3>結果の見方</h3><ul><li><b>Impulse Response（包絡）</b> — 横軸: 時間ms（0–150）、縦軸: ±正規化振幅の包絡。色＝4系列。<b>立ち上がり位置＝到達時刻(TOA)、後半の密度＝残響</b>。系列が重なるほど一致。</li><li><b>Schroederエネルギー減衰</b> — 横軸: 時間ms、縦軸: 残エネルギーdB。<b>直線部分の傾き＝残響の速さ</b>（急なほど短い残響）。低いところで折れて平らになるのは経路打ち切り／ノイズ床。</li><li><b>スペクトル</b> — 横軸: 周波数Hz（対数）、縦軸: dB（1/6オクターブ平滑、ピーク基準）。系列間の形の差が合成モデルの差。</li><li><b>帯域エネルギー</b> — 横軸: 6帯域（125–4000 Hz）、縦軸: dB（最大帯域基準）。</li><li><b>TOA対応（散布図）</b> — 横軸: 3DGSの経路到達時刻ms、縦軸: AcoustiXの最近傍到達時刻ms。<b>対角線上＝一致</b>（許容差1 ms）。下端の白点＝対応が見つからなかった3DGS経路。</li><li><b>距離スイープ</b> — 横軸: 音源-受音点距離m、縦軸: 反射次数別の最早到達時刻ms。両エンジンの線が重なれば幾何が一致。</li><li><b>表</b> — 指標値と<b>Δ（3DGS−一致）／Δ（高精細−標準）</b>。Δが0に近いほど一致。RT60は励振テンプレートの裾を反映した値（注意書き参照）。</li></ul>
+</details>
 <div id="rooms"></div>
 <h2 id="tof-title"></h2>
 <p class="room-desc" id="tof-desc"></p>
